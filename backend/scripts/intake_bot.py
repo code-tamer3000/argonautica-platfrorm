@@ -187,7 +187,7 @@ TEXT_OFFER_PROMPT = (
 )
 # Редакция принятой оферты (совпадает с датой в шапке текста оферты,
 # frontend/src/features/oferta/content/oferta.md) — поднимать при правке текста.
-OFFER_VERSION = "2026-11-06"
+OFFER_VERSION = "2026-12-04"
 TEXT_NEED_RECEIPT = (
     "Чтобы подтвердить место — пришли чек об оплате: PDF-файлом или скриншотом. 🧾"
 )
