@@ -72,7 +72,7 @@ from app.services.media import (
     resolve_submission_attachments,
     resolve_task_attachments,
 )
-from app.services.notifications import notify_task_returned
+from app.services.notifications import notify_task_comment, notify_task_returned
 from app.services.ratelimit import enforce_rate_limit
 from app.services.tasks import (
     GRADUATE_BACKFILLABLE_STATUSES,
@@ -624,6 +624,9 @@ async def create_submission_comment(
     session.add(comment)
     await session.flush()
     await session.refresh(comment)
+
+    if current_user.role == "admin" and current_user.id != assignment.user_id:
+        await notify_task_comment(session, assignment.user_id, task.id, task.title)
 
     await fan_out_task_event(
         session,
