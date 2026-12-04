@@ -430,6 +430,44 @@ async def notify_torch_granted(session: AsyncSession, user_id: int) -> None:
         logger.exception("Failed to create torch_granted notification for user %s", user_id)
 
 
+async def notify_task_comment(
+    session: AsyncSession, user_id: int, task_id: int, task_title: str
+) -> None:
+    """Комментарий администратора к сдаче: колокольчик и push её владельцу."""
+    try:
+        user = await session.get(User, user_id)
+        if user is None or user.is_observer:
+            return
+        row = Notification(user_id=user_id, kind="task_comment", task_id=task_id)
+        session.add(row)
+        await session.flush()
+        await session.refresh(row)
+        out = NotificationOut(
+            id=row.id,
+            kind="task_comment",
+            room_id=None,
+            message_id=None,
+            actor_id=None,
+            actor_name=None,
+            preview=None,
+            ref_date=None,
+            task_id=task_id,
+            created_at=row.created_at,
+            read_at=row.read_at,
+        )
+        after_commit(session, _notif_hook(user_id, ws_schemas.notification_new_event(out)))
+        if push_allowed(user.settings, "task_comment"):
+            payload = push_service.build_payload(
+                title="Администратор оставил комментарий к вашей сдаче",
+                body=task_title,
+                url=f"/tasks/{task_id}",
+                tag=f"task-comment-{task_id}",
+            )
+            after_commit(session, _push_hook(user_id, payload))
+    except Exception:
+        logger.exception("Failed to create task_comment notification for user %s", user_id)
+
+
 async def notify_task_returned(
     session: AsyncSession, user_id: int, task_id: int, task_title: str
 ) -> None:

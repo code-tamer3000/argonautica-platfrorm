@@ -7,11 +7,13 @@
 """
 from datetime import UTC, date, datetime, timedelta
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.media import MediaAsset
 from app.models.user import User
+from app.services import push as push_service
 
 from .conftest import MakeUser, auth_headers, login
 
@@ -982,3 +984,66 @@ async def test_admin_intake_filter_covers_individual_tasks(
     assert task_a["id"] in only_a and task_b["id"] not in only_a
     only_b = await ids(intake_id=in_b.intake_id)
     assert task_b["id"] in only_b and task_a["id"] not in only_b
+
+
+@pytest.mark.parametrize("scenario", ["admin", "muted", "participant", "self", "forbidden"])
+async def test_admin_task_comment_notification(
+    client: AsyncClient,
+    make_user: MakeUser,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+) -> None:
+    admin = await make_user(role="admin")
+    owner = admin if scenario == "self" else await make_user()
+    outsider = await make_user()
+    admin_h = await _headers(client, admin)
+    owner_h = await _headers(client, owner)
+    task = await _create_task(
+        client, admin_h, type="individual", title="Feedback", assignee_ids=[owner.id]
+    )
+    submission = await client.post(
+        f"/api/tasks/{task['id']}/submissions", headers=owner_h, json={"body": "Done"}
+    )
+    assert submission.status_code == 201, submission.text
+    if scenario == "muted":
+        owner.settings = {"notifications": {"push_enabled": False}}
+        await session.commit()
+
+    calls: list[tuple[int, dict]] = []
+    monkeypatch.setattr(
+        push_service, "enqueue_push", lambda uid, payload: calls.append((uid, payload))
+    )
+    author_h = owner_h if scenario == "participant" else admin_h
+    if scenario == "forbidden":
+        author_h = await _headers(client, outsider)
+    response = await client.post(
+        f"/api/tasks/submissions/{submission.json()['id']}/comments",
+        headers=author_h,
+        json={"body": "Посмотрите ещё раз"},
+    )
+    if scenario == "forbidden":
+        assert response.status_code == 404, response.text
+    else:
+        assert response.status_code == 201, response.text
+
+    feed = await client.get("/api/notifications", headers=owner_h)
+    assert feed.status_code == 200, feed.text
+    comments = [n for n in feed.json()["items"] if n["kind"] == "task_comment"]
+    if scenario in ("admin", "muted"):
+        assert len(comments) == 1
+        assert comments[0]["task_id"] == task["id"]
+        assert comments[0]["read_at"] is None
+    else:
+        assert comments == []
+    if scenario == "admin":
+        assert len(calls) == 1
+        uid, payload = calls[0]
+        assert uid == owner.id
+        assert payload["url"] == f"/tasks/{task['id']}"
+        assert payload["body"] == task["title"]
+    else:
+        assert calls == []
+    if owner.id != admin.id:
+        admin_feed = await client.get("/api/notifications", headers=admin_h)
+        assert not any(n["kind"] == "task_comment" for n in admin_feed.json()["items"])
