@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { activePlatformIntake } from '../../lib/intakes'
 import { Link } from 'react-router-dom'
 import {
   useAdminTaskLibrary,
@@ -171,7 +172,7 @@ function RepublishModal({
 
 export function AdminTasks() {
   const { data: intakes = [] } = useAdminIntakes()
-  const activeIntake = intakes[0]
+  const activeIntake = activePlatformIntake(intakes)
 
   // null — фильтр не трогали: активный поток. 'all' — все потоки. 'cross' —
   // только кросс-потоковые (intake_id IS NULL).

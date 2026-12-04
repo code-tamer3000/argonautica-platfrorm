@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { activePlatformIntake } from '../../lib/intakes'
 import {
   useAdminIntakes,
   useCreateIntake,
@@ -62,8 +63,8 @@ function plusDays(iso: string, days: number): string {
 // отдельных фильтров/баннеров на каждом экране (были — вызвали жалобы, убраны).
 export function AdminExpeditions() {
   const { data: intakes = [] } = useAdminIntakes()
-  // Наборы приходят свежими сверху: активный — тот, что стартует последним.
-  const activeIntake: IntakeOut | undefined = intakes[0]
+  // Активный на платформе — последний уже начавшийся поток по дате МСК.
+  const activeIntake: IntakeOut | undefined = activePlatformIntake(intakes)
   const createIntake = useCreateIntake()
   const updateIntake = useUpdateIntake()
   const updateIntakeTorch = useUpdateIntakeTorch()
@@ -118,8 +119,6 @@ export function AdminExpeditions() {
         onSuccess: (intake) => {
           toast(`Экспедиция от ${intakeDate(intake.starts_on)} создана`)
           setIntakeOpen(false)
-          // Только что созданная — логичный дефолт «текущей».
-          setCurrentIntakeId(intake.id)
         },
         onError: (err: unknown) => {
           toast(err instanceof Error ? err.message : 'Ошибка', 'error')

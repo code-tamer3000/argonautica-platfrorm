@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { activePlatformIntake } from '../../lib/intakes'
 import { useAdminIntakes, useSendToLimbo } from '../../api/admin'
 import { useAdminCreditDay, useAdminDynamics, useAdminUserDays } from '../../api/dynamics'
 import { useAdminPlans } from '../../api/plans'
@@ -273,8 +274,8 @@ function UserCard({
 
 export function AdminDynamics() {
   const { data: intakes = [], isLoading: intakesLoading } = useAdminIntakes()
-  // Наборы приходят свежими сверху: активный — тот, что стартует последним.
-  const activeIntake: IntakeOut | undefined = intakes[0]
+  // Активный на платформе — последний уже начавшийся поток по дате МСК.
+  const activeIntake: IntakeOut | undefined = activePlatformIntake(intakes)
 
   // null — фильтр не трогали: показываем активный набор. 'all' — все наборы.
   const [intakeFilter, setIntakeFilter] = useState<number | 'all' | null>(null)
