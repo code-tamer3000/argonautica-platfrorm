@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { activePlatformIntake } from '../../lib/intakes'
 import { useNavigate } from 'react-router-dom'
 import { useAdminIntakes, useAdminExpeditionLocks } from '../../api/admin'
 import { useSetExpeditionLock } from '../../api/expedition'
@@ -115,7 +116,7 @@ function SpectrumBand({ label, value }: { label: string; value: string }) {
 // «Все наборы» переключается явно.
 function AdminLockList({ element }: { element: Element }) {
   const { data: intakes = [], isLoading: intakesLoading } = useAdminIntakes()
-  const activeIntake: IntakeOut | undefined = intakes[0]
+  const activeIntake: IntakeOut | undefined = activePlatformIntake(intakes)
   const [intakeFilter, setIntakeFilter] = useState<number | 'all' | null>(null)
   const selectedIntake: number | 'all' = intakeFilter ?? activeIntake?.id ?? 'all'
 

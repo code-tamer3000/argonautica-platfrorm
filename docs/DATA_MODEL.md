@@ -80,11 +80,16 @@ state (the participant's own data, not another user's). `GET /api/auth/me` expos
 show again" choice persists as `users.settings.welcome_popup_dismissed` (bool), same
 merge-on-`PATCH /auth/me` convention as notification prefs.
 
-There is no explicit open/closed status beyond the date window: the **active** intake is
-simply the one with the largest `starts_on`. Admin API (all under `require_admin`):
+There is no explicit open/closed status beyond the date window. The intake bot recruits
+into the intake with the largest `starts_on`, including a future intake. Platform admin
+filters and their “active” labels instead use the greatest `starts_on <= today` (Moscow
+calendar date), via `frontend/src/lib/intakes.ts`. An ended intake remains the default
+until the next intake starts; if none has started, filters default to all intakes.
+Future intakes remain available for manual selection. Creating an intake preserves the
+admin's current selection, including “all”. Admin API (all under `require_admin`):
 
 - `GET /api/admin/intakes` → intakes newest-first (`starts_on` DESC), each with `user_count`.
-  The first row is the active intake.
+  Ordering is unchanged; the first row is the intake bot's recruitment target, not necessarily the platform default.
 - `POST /api/admin/intakes` `{starts_on, ends_on}` → 201 with the created intake; 409 when an
   intake with that `starts_on` already exists (UNIQUE); 422 when `ends_on <= starts_on`.
 - `PATCH /api/admin/intakes/{id}` `{ends_on}` → move the close date. `starts_on` has no edit

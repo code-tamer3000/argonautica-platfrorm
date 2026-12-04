@@ -165,7 +165,8 @@ def _intake_out(intake: Intake, user_count: int) -> IntakeOut:
 async def list_intakes(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> list[IntakeOut]:
-    """Наборы, свежие сверху. Первый в списке — активный (максимальная starts_on).
+    """Наборы по убыванию starts_on. Первый — целевой набор intake-бота;
+    платформа выбирает последний уже начавшийся поток по дате МСК.
 
     `user_count` считаем здесь, чтобы админка показывала и пустые наборы (только что
     созданный набор ещё никого не содержит, но выбрать его при заведении юзера надо).

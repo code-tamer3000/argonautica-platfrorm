@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { activePlatformIntake } from '../../lib/intakes'
 import { useAdminIntakes } from '../../api/admin'
 import { useAdminApplications } from '../../api/applications'
 import { useAdminPlans } from '../../api/plans'
@@ -196,7 +197,7 @@ export function AdminFunnel() {
   const { data: intakes = [], isSuccess: intakesLoaded } = useAdminIntakes()
   const [intakeChoice, setIntakeChoice] = useState<number | 'all' | null>(null)
   const selectedIntake: number | 'all' | null =
-    intakeChoice ?? (intakes.length > 0 ? intakes[0].id : null)
+    intakeChoice ?? activePlatformIntake(intakes)?.id ?? null
   const { data, isLoading } = useAdminApplications(
     selectedIntake === 'all' ? null : selectedIntake,
     intakesLoaded, // пока список потоков не пришёл, «все потоки» не запрашиваем
