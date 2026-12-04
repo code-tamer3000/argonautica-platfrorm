@@ -1023,7 +1023,7 @@ async def test_admin_task_comment_notification(
         json={"body": "Посмотрите ещё раз"},
     )
     if scenario == "forbidden":
-        assert response.status_code == 404, response.text
+        assert response.status_code == 403, response.text
     else:
         assert response.status_code == 201, response.text
 
