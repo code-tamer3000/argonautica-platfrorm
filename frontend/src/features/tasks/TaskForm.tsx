@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { activePlatformIntake } from '../../lib/intakes'
 import { useKbItems } from '../../api/kb'
 import { useAdminIntakes, useAdminUsers, useAdminUsersMap } from '../../api/admin'
 import { useAdminPlans } from '../../api/plans'
@@ -138,8 +139,8 @@ export function TaskForm({ initial, createFromInitial = false, onSubmit }: TaskF
   // Получателей берём из admin-ручки: она умеет фильтровать по набору. Публичный
   // /api/users здесь не годится — он без фильтров и нужен другим фичам как есть.
   const { data: intakes = [] } = useAdminIntakes()
-  // Наборы приходят свежими сверху: активный — тот, что стартует последним.
-  const activeIntake = intakes[0]
+  // Активный на платформе — последний уже начавшийся поток по дате МСК.
+  const activeIntake = activePlatformIntake(intakes)
   // null — фильтр не трогали: по умолчанию только активный набор. 'all' — все наборы.
   const [intakeFilter, setIntakeFilter] = useState<number | 'all' | null>(null)
   const selectedIntake: number | 'all' = intakeFilter ?? activeIntake?.id ?? 'all'

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { activePlatformIntake } from '../../lib/intakes'
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useAdminIntakes } from '../../api/admin'
 import { useRooms } from '../../api/rooms'
@@ -41,12 +42,13 @@ export function AppShell() {
     return (preferred ?? rooms?.find((r) => r.is_news))?.id ?? null
   }, [rooms, accessCtx.isAdmin, currentIntakeId])
 
-  // Дефолт «текущей экспедиции» для admin — последний поток, не «Все экспедиции»
+  // Дефолт «текущей экспедиции» для admin — последний начавшийся поток по МСК
   // (было null → сбивало: Задачи/КБ/Чаты/Дневники сразу показывали весь массив
   // потоков). Срабатывает РОВНО один раз за сессию — после этого admin волен
   // выбрать «Все экспедиции» (снова null) в /admin/expeditions, и мы это не
   // перетираем. currentIntakeId не персистится (stores/ui.ts), поэтому при
-  // каждом новом заходе автовыбор снова ставит актуальный последний поток.
+  // каждом новом заходе автовыбор снова ставит последний начавшийся поток.
+  // Если все потоки будущие, остаётся «Все экспедиции».
   const autoSelectedIntake = useRef(false)
   const { data: adminIntakes } = useAdminIntakes(accessCtx.isAdmin)
   useEffect(() => {
@@ -57,7 +59,7 @@ export function AppShell() {
     }
     if (!adminIntakes || adminIntakes.length === 0) return
     autoSelectedIntake.current = true
-    setCurrentIntakeId(adminIntakes[0].id)
+    setCurrentIntakeId(activePlatformIntake(adminIntakes)?.id ?? null)
   }, [accessCtx.isAdmin, adminIntakes, currentIntakeId, setCurrentIntakeId])
 
   // Реалтайм-соединение живёт, пока юзер залогинен (авто-реконнект внутри).

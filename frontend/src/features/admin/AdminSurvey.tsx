@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { activePlatformIntake } from '../../lib/intakes'
 import {
   useAdminSurvey,
   useCancelSurveyInvite,
@@ -95,8 +96,8 @@ export function AdminSurvey() {
   const cancelInvite = useCancelSurveyInvite()
   const setGift = useSetSurveyGift()
 
-  // Наборы приходят свежими сверху: активный — тот, что стартует последним.
-  const activeIntake = intakes[0]
+  // Активный на платформе — последний уже начавшийся поток по дате МСК.
+  const activeIntake = activePlatformIntake(intakes)
   const selectedIntake: IntakeFilter = intakeFilter ?? activeIntake?.id ?? 'all'
 
   // Самый дешёвый тариф («Наблюдатель») почти никогда не сдаёт анкету — не даём
@@ -485,7 +486,7 @@ function RequiredTasksPanel({
   activeIntake: { id: number } | undefined
 }) {
   const [intakeId, setIntakeId] = useState<number | null>(null)
-  const selected = intakeId ?? activeIntake?.id ?? intakes[0]?.id ?? null
+  const selected = intakeId ?? activeIntake?.id ?? null
 
   const { data, isLoading } = useAdminTaskLibrary(
     selected != null
@@ -494,11 +495,11 @@ function RequiredTasksPanel({
   )
   const updateTask = useUpdateTask()
 
-  if (selected == null) {
+  if (intakes.length === 0) {
     return <p className={styles.listDescription}>Пока нет ни одного потока.</p>
   }
 
-  const items = data?.items ?? []
+  const items = selected == null ? [] : data?.items ?? []
 
   return (
     <>
@@ -513,9 +514,10 @@ function RequiredTasksPanel({
         <select
           id="required_intake"
           className={styles.input}
-          value={String(selected)}
+          value={selected ?? ''}
           onChange={(e) => setIntakeId(Number(e.target.value))}
         >
+          {selected == null && <option value="" disabled>Выберите поток</option>}
           {intakes.map((intake) => (
             <option key={intake.id} value={intake.id}>
               {formatIntakeDate(intake.starts_on)}
@@ -525,7 +527,9 @@ function RequiredTasksPanel({
         </select>
       </div>
 
-      {isLoading ? (
+      {selected == null ? (
+        <p className={styles.mediaEmpty}>Выберите поток для настройки обязательных заданий.</p>
+      ) : isLoading ? (
         <Spinner />
       ) : items.length === 0 ? (
         <p className={styles.mediaEmpty}>В этом потоке нет опубликованных общих заданий.</p>

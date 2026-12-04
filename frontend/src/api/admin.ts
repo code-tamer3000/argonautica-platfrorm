@@ -77,7 +77,8 @@ export function useAdminUsersMap(enabled = true): Map<number, AdminUserOut> {
 }
 
 /**
- * Наборы, свежие сверху: первый в списке — активный (максимальная starts_on).
+ * Наборы по убыванию starts_on. Для фильтров активный выбирается через
+ * activePlatformIntake; первый в списке может быть будущим набором intake-бота.
  * `enabled=false` — не стрелять запросом там, где вызывающий не гарантированно
  * admin (эндпоинт иначе 403 для обычного участника), тот же приём, что в
  * `useAdminUsersMap`.
