@@ -396,7 +396,7 @@ async def test_limbo_roster_and_counts_use_previous_plan(
         assert {row["user_id"] for row in rows} == expected_ids
         if user.id in expected_ids:
             row = next(row for row in rows if row["user_id"] == user.id)
-            assert row["status"] == assignment_status
+            assert row["status"] == (assignment_status if task_id == paid_task else None)
         detail = await client.get(f"/api/tasks/{task_id}", headers=admin_h)
         assert detail.status_code == 200, detail.text
         assert detail.json()["total_recipients"] == len(expected_ids)
