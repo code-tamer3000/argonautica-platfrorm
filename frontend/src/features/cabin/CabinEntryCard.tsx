@@ -121,17 +121,18 @@ export function CabinEntryCard({
   // Заголовок плашки — первое поле (дата/возраст/тема); если пусто — «Без названия».
   const headline = String(data[section.titleField] || '').trim() || 'Без названия'
 
-  // Заполненные поля (кроме заголовочного и поля группировки) как пары «лейбл → значение».
+  // Триггерное событие в заголовке обрезается: в раскрытой карточке показываем
+  // его целиком. Короткие заголовочные поля (возраст/тема) не дублируем.
   const rows = section.fields
-    .filter((f) => f.name !== section.titleField && f.name !== section.groupBy)
+    .filter((f) => (f.name !== section.titleField || f.name === 'trigger') && f.name !== section.groupBy)
     .map((f) => ({ f, value: data[f.name] }))
     .filter(({ f, value }) =>
       f.kind === 'strength' ? Number(value) > 0 : String(value ?? '').trim() !== '',
     )
 
   const strength = rows.find((r) => r.f.kind === 'strength')
-  // Превью в свёрнутом виде — первое заполненное текстовое поле.
-  const preview = rows.find((r) => r.f.kind !== 'strength')?.value
+  // Превью не дублирует текст, который уже используется в заголовке.
+  const preview = rows.find((r) => r.f.kind !== 'strength' && r.f.name !== section.titleField)?.value
 
   return (
     <article className={cardClass({ compact: true })}>
