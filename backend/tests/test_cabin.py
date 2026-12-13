@@ -1,7 +1,7 @@
 """Тесты раздела «Каюта»: приватность записей (видит только автор), админский
 просмотр, проверка владения на правке/удалении, совпадение kind в URL и data.
 Доступ проверяется на сервере на каждом запросе (п.1 CLAUDE.md)."""
-from datetime import date, timedelta
+from datetime import date
 
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -213,10 +213,12 @@ async def test_admin_grant_is_idempotent_no_duplicate_notification(
 async def test_review_is_scoped_and_read_only(
     client: AsyncClient, make_user: MakeUser, session: AsyncSession,
 ) -> None:
-    reviewer = await make_user(can_view_cabin_entries=True)
-    author = await make_user(can_access_cabin=True)
+    reviewer = await make_user(
+        can_view_cabin_entries=True, intake_starts_on=date(2041, 1, 7),
+    )
+    author = await make_user(can_access_cabin=True, intake_id=reviewer.intake_id)
     outsider = await make_user(
-        can_access_cabin=True, intake_starts_on=date.today() - timedelta(days=60),
+        can_access_cabin=True, intake_starts_on=date(2041, 1, 8),
     )
     hr = await _headers(client, reviewer)
     ha = await _headers(client, author)
