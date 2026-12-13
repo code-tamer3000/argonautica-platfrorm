@@ -51,6 +51,7 @@ export interface UserOut {
   must_change_password: boolean
   can_create_groups: boolean
   can_access_cabin: boolean
+  can_view_cabin_entries: boolean
   // Режим наблюдателя: пассивный доступ «только к материалам» (см. AppShell).
   is_observer: boolean
   // Навигатор (ARG-110): только у role='admin'.
@@ -463,6 +464,7 @@ export interface AdminUserOut {
   role: Role
   can_create_groups: boolean
   can_access_cabin: boolean
+  can_view_cabin_entries: boolean
   is_observer: boolean
   // Навигатор (ARG-110): только у role='admin' — доступен для лички любому
   // тарифу своего потока, минуя ранговое ограничение.

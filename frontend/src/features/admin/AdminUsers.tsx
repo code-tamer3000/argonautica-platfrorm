@@ -63,6 +63,7 @@ export function AdminUsers() {
   const [editUser, setEditUser] = useState<AdminUserOut | null>(null)
   const [editCanCreate, setEditCanCreate] = useState(false)
   const [editCanCabin, setEditCanCabin] = useState(false)
+  const [editCanReviewCabin, setEditCanReviewCabin] = useState(false)
   const [editObserver, setEditObserver] = useState(false)
   const [editNavigator, setEditNavigator] = useState(false)
   const [editDiaryPublic, setEditDiaryPublic] = useState(false)
@@ -118,6 +119,7 @@ export function AdminUsers() {
     setEditUser(user)
     setEditCanCreate(user.can_create_groups)
     setEditCanCabin(user.can_access_cabin)
+    setEditCanReviewCabin(user.can_view_cabin_entries)
     setEditObserver(user.is_observer)
     setEditNavigator(user.is_navigator)
     setEditDiaryPublic(user.diary_public)
@@ -147,6 +149,7 @@ export function AdminUsers() {
         id: editUser.id,
         can_create_groups: editCanCreate,
         can_access_cabin: editCanCabin,
+        can_view_cabin_entries: editRole !== 'admin' && editCanReviewCabin,
         // Наблюдатель и админ взаимоисключаемы — у админа флаг всегда снят.
         is_observer: editRole === 'admin' ? false : editObserver,
         // Навигатор имеет смысл только у админа — у участника флаг всегда снят.
@@ -472,6 +475,16 @@ export function AdminUsers() {
                 />
                 <label htmlFor="is_navigator" style={{ color: 'var(--text-primary)', fontSize: 'var(--text-ui)' }}>
                   Навигатор (виден и доступен для лички любому тарифу потока)
+                </label>
+              </div>
+            )}
+            {editRole !== 'admin' && (
+              <div className={styles.checkRow}>
+                <input type="checkbox" id="can_view_cabin_entries"
+                  checked={editCanReviewCabin}
+                  onChange={(e) => setEditCanReviewCabin(e.target.checked)} />
+                <label htmlFor="can_view_cabin_entries">
+                  Дать доступ к записям участников своего потока в каюте
                 </label>
               </div>
             )}

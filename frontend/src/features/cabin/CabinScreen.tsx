@@ -17,11 +17,37 @@ import type { CabinData, CabinEntryOut, CabinKind, OutboxDelivery } from '../../
 import { CABIN_SECTIONS, emptyData, type FieldSpec } from './cabinFields'
 import { CabinEntryCard, CabinEntryList } from './CabinEntryCard'
 import styles from './cabin.module.css'
+import { useAuth } from '../auth/AuthContext'
+import { CabinReview } from './CabinReview'
 
 const KINDS: CabinKind[] = ['diary', 'decatastrophize', 'trigger']
 const KIND_OPTIONS = KINDS.map((k) => ({ value: k, label: CABIN_SECTIONS[k].title }))
 
 export function CabinScreen() {
+  const { user } = useAuth()
+  const canOwn = !!user?.can_access_cabin || user?.role === 'admin'
+  const canReview = !!user?.can_view_cabin_entries || user?.role === 'admin'
+  const [view, setView] = useState<'own' | 'participants'>('own')
+  if (!canReview) return canOwn ? <PersonalCabin /> : null
+  return (
+    <>
+      {canOwn && (
+        <Segmented
+          label="Просмотр каюты"
+          options={[
+            { value: 'own', label: 'Мои записи' },
+            { value: 'participants', label: 'Записи участников' },
+          ]}
+          value={view}
+          onChange={setView}
+        />
+      )}
+      {canOwn && view === 'own' ? <PersonalCabin /> : <CabinReview />}
+    </>
+  )
+}
+
+function PersonalCabin() {
   const [kind, setKind] = useState<CabinKind>('diary')
   const section = CABIN_SECTIONS[kind]
   const { data: entries, isLoading, isError, dataUpdatedAt } = useCabinEntries(kind)

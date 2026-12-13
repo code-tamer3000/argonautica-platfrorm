@@ -4,7 +4,7 @@
 Приватность (п.1 CLAUDE.md — авторизация на каждом запросе):
 - список/создание/правка/удаление работают только с записями текущего пользователя
   (user_id берём из токена, не из тела — не доверяем клиенту).
-- админский просмотр (`/api/cabin/admin/...`) — под require_admin.
+- просмотр (`/api/cabin/admin/...`) — админ либо выданное право в своём потоке.
 """
 from typing import Annotated
 
@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_admin, require_cabin_access
+from app.api.deps import require_cabin_access, require_cabin_review
 from app.db.session import get_session
 from app.models.cabin import CabinEntry
 from app.models.user import User
@@ -98,7 +98,7 @@ async def delete_entry(
 @router.get("/admin/users", response_model=list[AdminCabinUser])
 async def admin_list_users(
     session: Annotated[AsyncSession, Depends(get_session)],
-    _: Annotated[User, Depends(require_admin)],
+    current_user: Annotated[User, Depends(require_cabin_review)],
 ) -> list[AdminCabinUser]:
     """Участники, у которых есть хоть одна запись в Каюте — для выбора в админке.
     Сначала те, кто вносил записи недавно (по последней записи)."""
@@ -113,6 +113,8 @@ async def admin_list_users(
         .group_by(User.id, User.display_name, User.username)
         .order_by(func.max(CabinEntry.created_at).desc())
     )
+    if current_user.role != "admin":
+        stmt = stmt.where(User.intake_id == current_user.intake_id)
     rows = await session.execute(stmt)
     return [
         AdminCabinUser(user_id=uid, display_name=dn, username=un, total=total)
@@ -124,7 +126,7 @@ async def admin_list_users(
 async def admin_list_entries(
     kind: CabinKind,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _: Annotated[User, Depends(require_admin)],
+    current_user: Annotated[User, Depends(require_cabin_review)],
     user_id: int | None = None,
 ) -> list[AdminCabinEntryOut]:
     """Админский просмотр записей участников в подразделе. Можно сузить до user_id."""
@@ -136,6 +138,8 @@ async def admin_list_entries(
     )
     if user_id is not None:
         stmt = stmt.where(CabinEntry.user_id == user_id)
+    if current_user.role != "admin":
+        stmt = stmt.where(User.intake_id == current_user.intake_id)
     rows = await session.execute(stmt)
     return [
         AdminCabinEntryOut(
