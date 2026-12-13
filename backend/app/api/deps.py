@@ -136,3 +136,14 @@ async def require_cabin_access(
             detail="Cabin access not granted",
         )
     return user
+
+
+async def require_cabin_review(
+    user: Annotated[User, Depends(require_participant)],
+) -> User:
+    """Read-only cabin review; participant scope is enforced in SQL."""
+    if user.role != "admin" and (
+        not user.can_view_cabin_entries or user.intake_id is None
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Cabin review access not granted")
+    return user

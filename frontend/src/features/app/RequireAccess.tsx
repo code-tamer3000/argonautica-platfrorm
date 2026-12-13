@@ -36,7 +36,7 @@ export function useAccessContext(): AccessContext {
   return {
     isObserver,
     // Наблюдателю Каюта закрыта, даже если админ выдал грант.
-    canCabin: !isObserver && (!!user?.can_access_cabin || user?.role === 'admin'),
+    canCabin: !isObserver && (!!user?.can_access_cabin || !!user?.can_view_cabin_entries || user?.role === 'admin'),
     isAdmin: user?.role === 'admin',
     canRoster: !isObserver && !user?.is_cheap_tariff,
     canTorch: user?.role === 'admin' || !!user?.graduated_at,

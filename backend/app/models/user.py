@@ -54,6 +54,9 @@ class User(Base):
     can_access_cabin: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="false"
     )
+    can_view_cabin_entries: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false"
+    )
     # Режим наблюдателя: пассивный доступ «только к материалам» (База знаний,
     # Новости — только чтение, Генные ключи). Отнимает Рубку, Задачи, Календарь,
     # Каюту, Динамику и уведомления. Админ включает вручную; у админа не бывает.
