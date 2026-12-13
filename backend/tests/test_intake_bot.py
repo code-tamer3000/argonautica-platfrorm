@@ -733,12 +733,10 @@ async def test_anketa_card_has_both_accept_buttons(session: AsyncSession, monkey
     assert data == [f"acc:{app.id}", f"acw:{app.id}"]
 
 
-async def test_accept_with_comment_moves_status_and_asks_admin_for_comment(
+async def test_accept_with_comment_keeps_pending_and_asks_admin_for_comment(
     session: AsyncSession, monkeypatch: Any
 ) -> None:
-    """Тап на «Принять с комментарием» переводит заявку в choosing_plan (как обычное
-
-    Комментарий ещё не отправлен — участнику ничего не уходит."""
+    """До комментария заявка остаётся submitted, участнику ничего не уходит."""
     admin_chat = 999_024
     monkeypatch.setattr(intake_bot, "ADMIN_CHAT_ID", admin_chat)
     app = IntakeApplication(
@@ -767,7 +765,7 @@ async def test_accept_with_comment_moves_status_and_asks_admin_for_comment(
     assert all(p["chat_id"] != app.tg_id for p in sends)
     invite = sent_to(client, admin_chat)
     assert "комментарий" in invite["text"].lower()
-    # message_id приглашения приходит в ответе Telegram (result), а не в payload.
+    # Получатель привязан к администратору, reply на приглашение не требуется.
     key = f"intakebot:accept_pending:{admin_chat}:1"
     stored = await intake_bot.redis_client.get(key)
     assert json.loads(stored)["app_id"] == app.id
