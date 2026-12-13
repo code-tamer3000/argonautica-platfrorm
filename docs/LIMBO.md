@@ -111,3 +111,12 @@ login/reload for as long as the grace period is still open and undismissed. No s
 to the old tariff" notification exists yet — the participant discovers it happened by the popup
 disappearing (condition `limbo_deadline_at != null` no longer holds) and their tariff/roster
 context updating on next load.
+
+## Task rosters and participant counts
+
+While Междумирье is active (`limbo_deadline_at` is not null), common-task rosters
+(including “Не сдали”) and participant counts use `limbo_previous_plan_id`, matching
+individual task access. They do not also count the participant under the current cheap
+tariff. Intake and observer filters remain unchanged. After the ordinary limbo resolver
+clears the state, rosters and counts use the current tariff again; reading an admin
+roster does not resolve or extend Междумирье.

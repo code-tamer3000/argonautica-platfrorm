@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -58,6 +58,18 @@ def _effective_plan_id(user: User) -> int | None:
     if user.limbo_deadline_at is not None:
         return user.limbo_previous_plan_id
     return user.plan_id
+
+
+def task_participant_plan_clause(plan_ids: Sequence[int]) -> ColumnElement[bool]:
+    """Тариф участников ростера/счётчиков, как в `_effective_plan_id`.
+
+    Междумирье действует, пока его не разрешил обычный запрос участника:
+    здесь не проверяем срок и не меняем состояние пользователя.
+    """
+    return case(
+        (User.limbo_deadline_at.is_not(None), User.limbo_previous_plan_id),
+        else_=User.plan_id,
+    ).in_(plan_ids)
 
 
 def published_where(now: datetime | None = None) -> ColumnElement[bool]:
@@ -601,7 +613,7 @@ async def participant_count(
     if task.intake_id is not None:
         filters.append(User.intake_id == task.intake_id)
     if plan_ids:
-        filters.append(User.plan_id.in_(plan_ids))
+        filters.append(task_participant_plan_clause(plan_ids))
     return (
         await session.scalar(
             select(func.count()).select_from(User).where(*filters)
