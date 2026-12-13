@@ -15,7 +15,14 @@ Private psychological journaling. Three subkinds (`kind`): `diary` (emotion diar
 
 - List/create/replace/delete own entries; `user_id` comes from the token (a foreign entry → 404).
 - **Hard delete** — the one exception to soft delete (a personal note is not worth restoring).
-- Admin read-only review: `/api/cabin/admin/users` (participants who have entries, with `total`, for the admin picker) and `/api/cabin/admin/{kind}?user_id=` (a participant's entries), under `require_admin`.
+- Admin read-only review: `/api/cabin/admin/users` (participants who have entries, with `total`, for the admin picker) and `/api/cabin/admin/{kind}?user_id=` (a participant's entries), under `require_cabin_review`. Admins see all intakes; non-admins need
+  `can_view_cabin_entries=true` and a non-null `intake_id`. Both queries enforce
+  equality with the viewer’s current intake in SQL, including when `user_id` is supplied.
+  Observers are refused. This grant never permits editing or deleting others’ entries.
+- Admins manage the independent `can_view_cabin_entries` flag through the user editor.
+  It defaults to false. `/cabin` is visible with either cabin permission: users with
+  both see “Мои записи / Записи участников”; review-only users see the participant
+  review. The personal endpoints still require `can_access_cabin`.
 
 ## Frontend note
 

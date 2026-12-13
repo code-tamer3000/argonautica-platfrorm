@@ -43,6 +43,7 @@ class AdminUpdateUserRequest(BaseModel):
 
     can_create_groups: bool | None = None
     can_access_cabin: bool | None = None
+    can_view_cabin_entries: bool | None = None
     is_observer: bool | None = None
     # Навигатор (ARG-110): смысл только при role='admin' — валидируется в эндпоинте
     # (по образцу is_observer/role=admin).
@@ -92,6 +93,7 @@ class UserOut(BaseModel):
     must_change_password: bool
     can_create_groups: bool
     can_access_cabin: bool
+    can_view_cabin_entries: bool
     is_observer: bool = False
     is_navigator: bool = False
     # Держатель самого дешёвого тарифа (`CHEAP_TARIFF_NAME`, ARG-114): независимо
@@ -163,6 +165,7 @@ class AdminUserOut(BaseModel):
     role: str
     can_create_groups: bool
     can_access_cabin: bool
+    can_view_cabin_entries: bool
     is_observer: bool = False
     is_navigator: bool = False
     diary_public: bool = False

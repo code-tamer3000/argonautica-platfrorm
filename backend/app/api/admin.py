@@ -132,6 +132,7 @@ from app.ws import schemas as ws_schemas
 _PATCHABLE_FIELDS = {
     "can_create_groups",
     "can_access_cabin",
+    "can_view_cabin_entries",
     "is_observer",
     "is_navigator",
     "diary_public",

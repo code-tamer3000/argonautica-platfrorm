@@ -1,7 +1,10 @@
 """Тесты раздела «Каюта»: приватность записей (видит только автор), админский
 просмотр, проверка владения на правке/удалении, совпадение kind в URL и data.
 Доступ проверяется на сервере на каждом запросе (п.1 CLAUDE.md)."""
+from datetime import date
+
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
 
@@ -205,3 +208,81 @@ async def test_admin_grant_is_idempotent_no_duplicate_notification(
     feed = (await client.get("/api/notifications", headers=hp)).json()
     granted = [n for n in feed["items"] if n["kind"] == "cabin_granted"]
     assert len(granted) == 1
+
+
+async def test_review_is_scoped_and_read_only(
+    client: AsyncClient, make_user: MakeUser, session: AsyncSession,
+) -> None:
+    reviewer = await make_user(
+        can_view_cabin_entries=True, intake_starts_on=date(2041, 1, 7),
+    )
+    author = await make_user(can_access_cabin=True, intake_id=reviewer.intake_id)
+    outsider = await make_user(
+        can_access_cabin=True, intake_starts_on=date(2041, 1, 8),
+    )
+    hr = await _headers(client, reviewer)
+    ha = await _headers(client, author)
+    ho = await _headers(client, outsider)
+    own = (await client.post("/api/cabin/diary", headers=ha, json=_diary())).json()
+    await client.post("/api/cabin/diary", headers=ho, json=_diary())
+
+    users = await client.get("/api/cabin/admin/users", headers=hr)
+    assert users.status_code == 200
+    assert [u["user_id"] for u in users.json()] == [author.id]
+    assert users.json()[0]["total"] == 1
+    entries = await client.get("/api/cabin/admin/diary", headers=hr)
+    assert [e["id"] for e in entries.json()] == [own["id"]]
+    hidden = await client.get(
+        f"/api/cabin/admin/diary?user_id={outsider.id}", headers=hr,
+    )
+    assert hidden.status_code == 200
+    assert hidden.json() == []
+    # The independent review permission does not grant personal writes.
+    assert (await client.post("/api/cabin/diary", headers=hr, json=_diary())).status_code == 403
+    reviewer.can_access_cabin = True
+    await session.commit()
+    url = f"/api/cabin/diary/{own['id']}"
+    assert (await client.put(url, headers=hr, json=_diary())).status_code == 404
+    assert (await client.delete(url, headers=hr)).status_code == 404
+
+    # Changing the current intake immediately changes the visible scope.
+    reviewer.intake_id = outsider.intake_id
+    await session.commit()
+    users = await client.get("/api/cabin/admin/users", headers=hr)
+    assert [u["user_id"] for u in users.json()] == [outsider.id]
+    reviewer.can_view_cabin_entries = False
+    await session.commit()
+    for url in ("/api/cabin/admin/users", "/api/cabin/admin/diary"):
+        assert (await client.get(url, headers=hr)).status_code == 403
+
+
+async def test_review_requires_intake_and_blocks_observers(
+    client: AsyncClient, make_user: MakeUser, session: AsyncSession,
+) -> None:
+    reviewer = await make_user(can_view_cabin_entries=True, is_observer=True)
+    headers = await _headers(client, reviewer)
+    for url in ("/api/cabin/admin/users", "/api/cabin/admin/diary"):
+        assert (await client.get(url, headers=headers)).status_code == 403
+    reviewer.is_observer = False
+    reviewer.intake_id = None
+    await session.commit()
+    for url in ("/api/cabin/admin/users", "/api/cabin/admin/diary"):
+        assert (await client.get(url, headers=headers)).status_code == 403
+
+
+async def test_only_admin_can_grant_cabin_review(
+    client: AsyncClient, make_user: MakeUser,
+) -> None:
+    admin = await make_user(role="admin")
+    participant = await make_user()
+    hp = await _headers(client, participant)
+    url = f"/api/admin/users/{participant.id}"
+    body = {"can_view_cabin_entries": True}
+    assert (await client.patch(url, headers=hp, json=body)).status_code == 403
+    response = await client.patch(url, headers=await _headers(client, admin), json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["can_view_cabin_entries"] is True
+    me = await client.get("/api/auth/me", headers=hp)
+    assert me.status_code == 200
+    assert me.json()["can_view_cabin_entries"] is True
+    assert (await client.get("/api/cabin/admin/users", headers=hp)).status_code == 200
