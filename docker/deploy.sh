@@ -190,7 +190,7 @@ curl --fail --silent --show-error --max-time 8 "$release_url/index.html" |
 switch_pending=false
 
 # The worker is a singleton. Update it after the web release is verified.
-"${app[@]}" up -d --no-build --no-deps --wait --wait-timeout 30 transcode-worker
+"${app[@]}" up -d --no-build --no-deps transcode-worker
 worker=$("${app[@]}" ps -q transcode-worker)
 sleep 3
 [[ -n $worker && $(docker inspect -f '{{.State.Running}}' "$worker") == true ]] ||
