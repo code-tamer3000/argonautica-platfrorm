@@ -1,0 +1,36 @@
+name: platform-production-proxy
+
+services:
+  platform-app-proxy:
+    image: nginx@sha256:6784fb0834aa7dbbe12e3d7471e69c290df3e6ba810dc38b34ae33d3c1c05f7d
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      NGINX_ENVSUBST_FILTER: '^PLATFORM_PROXY_DOMAIN$'
+      PLATFORM_PROXY_DOMAIN: ${PLATFORM_PROXY_DOMAIN:?Set the platform domain}
+    volumes:
+      - type: bind
+        source: ./nginx-platform/templates
+        target: /etc/nginx/templates
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./runtime
+        target: /etc/nginx/runtime
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./frontend
+        target: /srv/platform-frontend
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - platform
+
+networks:
+  platform:
+    external: true
+    name: ${PLATFORM_PROXY_NETWORK:?Set the existing application network}
