@@ -92,6 +92,7 @@ from app.services.tasks import (
     late_submissions_count,
     load_pair,
     load_task,
+    pair_both_submitted,
     pair_member_ids,
     participant_count,
     partner_id,
@@ -559,6 +560,7 @@ async def review_assignment(
     if task.pair_id is not None:
         pair = await load_pair(session, task.pair_id)
         await recompute_pair_completion(session, pair)
+        await fan_out_task_event(session, task, ws_schemas.task_updated_event(pair.task_id))
 
     # Статус — адресату назначения (персональный канал).
     from app.ws.pubsub import publish_user_event
@@ -682,7 +684,7 @@ async def _link_task_media(
 
 
 async def _build_pair_out(
-    session: AsyncSession, pair: TaskPair, viewer: User
+    session: AsyncSession, pair: TaskPair, viewer: User, both_submitted: bool
 ) -> PairOut:
     """Собрать PairOut: участники, их перекрёстные задачи, встреча, права смотрящего."""
     member_ids = await pair_member_ids(session, pair.id)
@@ -710,6 +712,7 @@ async def _build_pair_out(
     return PairOut(
         pair_id=pair.id,
         members=members,
+        both_submitted=both_submitted,
         meeting_at=pair.meeting_at,
         viewer_user_id=viewer_uid,
         can_manage_meeting=(viewer.id == pair.meeting_organizer_id),
@@ -723,7 +726,7 @@ async def _visible_pairs_for(
     None для обычных (не pair) задач."""
     if task.type != "pair":
         return None
-    stmt = select(TaskPair).where(
+    stmt = select(TaskPair, pair_both_submitted()).where(
         TaskPair.task_id == task.id, TaskPair.deleted_at.is_(None)
     )
     if viewer.role != "admin":
@@ -731,8 +734,8 @@ async def _visible_pairs_for(
             TaskPairMember.task_id == task.id, TaskPairMember.user_id == viewer.id
         )
         stmt = stmt.where(TaskPair.id.in_(my_pair_ids))
-    pairs = list((await session.execute(stmt.order_by(TaskPair.id))).scalars().all())
-    return [await _build_pair_out(session, p, viewer) for p in pairs]
+    pairs = (await session.execute(stmt.order_by(TaskPair.id))).all()
+    return [await _build_pair_out(session, pair, viewer, submitted) for pair, submitted in pairs]
 
 
 async def _visible_stream_for(

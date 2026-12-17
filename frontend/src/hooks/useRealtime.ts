@@ -281,6 +281,7 @@ export function useRealtime(): void {
         case 'task.updated':
           qc.invalidateQueries({ queryKey: tasksKey })
           qc.invalidateQueries({ queryKey: taskKey(e.task_id) })
+          qc.invalidateQueries({ queryKey: ['dynamics'] })
           qc.invalidateQueries({ queryKey: dashboardKey })
           break
         case 'submission.new':
@@ -290,6 +291,7 @@ export function useRealtime(): void {
           qc.invalidateQueries({ queryKey: taskSubmissionsKey(e.task_id) })
           qc.invalidateQueries({ queryKey: taskKey(e.task_id) })
           qc.invalidateQueries({ queryKey: tasksKey })
+          qc.invalidateQueries({ queryKey: ['dynamics'] })
           qc.invalidateQueries({ queryKey: dashboardKey })
           break
         case 'submission.status': {

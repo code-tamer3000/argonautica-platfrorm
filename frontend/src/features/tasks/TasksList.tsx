@@ -46,8 +46,10 @@ function statusChipKind(status: MyTaskStatus): ChipKind {
   return 'neutral'
 }
 
-// Истёкшая = есть дедлайн в прошлом.
 function isOverdue(task: TaskWithStatusOut): boolean {
+  if (task.type === 'pair' && task.pairs?.length && task.pairs.every((pair) => pair.both_submitted)) {
+    return false
+  }
   return task.deadline_at != null && new Date(task.deadline_at).getTime() < Date.now()
 }
 

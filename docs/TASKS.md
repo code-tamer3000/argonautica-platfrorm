@@ -80,6 +80,7 @@ completed or not. Only intake (ARG-96) is dropped unconditionally for everyone.
 
 - Admin review changes assignment status; a return optionally writes a `task_comments` row (feedback) on the latest submission — the reviewer can leave `comment` empty and no comment row is created. Comments are soft-deleted. Both `accept` and `return` require at least one existing submission — 400 otherwise (`"Nothing to accept/return: no submission yet"`); an assignment can't be marked `accepted` out of thin air.
 - Frontend: the return action ("Вернуть / Не принять" on `TrackCard`, `TaskDetail.tsx`) opens a confirmation popup (`Modal` from `Overlay.tsx`) explaining that the submission won't count and the participant can resubmit, with an optional comment textarea — not an inline always-visible field.
+- For a task assigned by a partner, the reviewer sees «Возвращена на доработку» after returning the work. The card moves to «Ожидают сдачи», and the review buttons reappear once the partner resubmits and the card moves back to «На проверке».
 - A return notifies the submitter: `notify_task_returned` (bell + native push, kind `task_returned`, see [NOTIFICATIONS.md](NOTIFICATIONS.md)) fires after `assignment.status = "returned"` is flushed — click routes to `/tasks/{task_id}`.
 - **Проверка (ARG-134)**: `GET /api/admin/review-queue` — every `task_assignments` row in `submitted` across ALL tasks at once, sorted by submission time (oldest first), each carrying the submitter's name/avatar/**plan** and the task title/type. Admin screen `/admin/review` (`AdminReview.tsx`, group «Прохождение», next to «Динамика») lists them; content lives in `ReviewQueuePanel.tsx` (`features/tasks/`), reused by a **«Проверка» shortcut link** in the `/tasks` page header (`TasksList.tsx`, admin only, badged with the queue length) that jumps straight to `/admin/review` — one click from where the admin already works, without dropping the admin-menu entry. Inside the panel, items are **grouped by the submitter's tariff** (`plan_id`/`plan_name` on `ReviewQueueItemOut`, ordered by `usePlans()` price order, a `null`/deleted-plan bucket rendered last as «Без тарифа») — before this grouping, everything sorted into one flat stream regardless of tariff, which made a single cohort hard to find once several were mixed in. Expanding a row lazily fetches that task's full track list (`GET /api/tasks/{id}/submissions`) and renders the same `TrackCard` component the per-task detail screen uses (exported from `TaskDetail.tsx`) — accept/return go through the same `POST /api/tasks/assignments/{id}/review`, no separate review path. This is a second entry point into the existing per-task review, not a replacement for it.
 
@@ -138,6 +139,10 @@ Endpoints live under `/api/tasks/{task_id}/pairs/...`.
 - **Review authority.** A cross-task is accepted/returned by its **author** (the participant
   who gave it) **or** an admin — one is enough. `review_assignment` allows `created_by` of a
   `pair_id` task (not just admins); accepting/returning recomputes pair completion.
+- **Parent deadline.** Once both members have submitted their cross-tasks, the pair is excluded
+  from overdue tasks in Dynamics and the participant's «Истёк срок» list, including during
+  revisions after a return. The admin list keeps the parent out of «Истёк срок» when all its
+  pairs meet that condition. Completion still requires acceptance of both cross-tasks.
 - **Visibility (anti-IDOR).** A participant sees only their own pair (partner, meeting, both
   cross-tasks); admin sees all pairs. `assert_task_visible` gates `pair` by membership and
   lets a cross-task's author see their own given task. Users in no pair don't get the task at all.
