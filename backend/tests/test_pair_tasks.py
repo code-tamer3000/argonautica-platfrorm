@@ -345,7 +345,7 @@ async def test_pair_completes_when_both_cross_tasks_accepted(
     assert a_task["my_status"] != "accepted"
 
 
-async def test_pair_awaiting_both_reviews_is_not_overdue(
+async def test_pair_with_both_answers_stays_exempt_from_overdue_after_return(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
     admin = await make_user(role="admin")
@@ -395,7 +395,7 @@ async def test_pair_awaiting_both_reviews_is_not_overdue(
     await assert_pair_state(True)
 
     assert (await client.post(review_url, headers=a_h, json={"action": "return"})).status_code == 200
-    await assert_pair_state(False)
+    await assert_pair_state(True)
 
 
 # --- админ: замена участника и удаление пары -------------------------------

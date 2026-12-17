@@ -139,10 +139,10 @@ Endpoints live under `/api/tasks/{task_id}/pairs/...`.
 - **Review authority.** A cross-task is accepted/returned by its **author** (the participant
   who gave it) **or** an admin — one is enough. `review_assignment` allows `created_by` of a
   `pair_id` task (not just admins); accepting/returning recomputes pair completion.
-- **Parent deadline.** A pair with both cross-tasks in `submitted` or `accepted` is excluded
-  from overdue tasks in Dynamics and the participant's «Истёк срок» list. The admin list keeps
-  the parent out of «Истёк срок» when all its pairs meet that condition. Returning work restores
-  the deadline check. Completion still requires acceptance of both cross-tasks.
+- **Parent deadline.** Once both members have submitted their cross-tasks, the pair is excluded
+  from overdue tasks in Dynamics and the participant's «Истёк срок» list, including during
+  revisions after a return. The admin list keeps the parent out of «Истёк срок» when all its
+  pairs meet that condition. Completion still requires acceptance of both cross-tasks.
 - **Visibility (anti-IDOR).** A participant sees only their own pair (partner, meeting, both
   cross-tasks); admin sees all pairs. `assert_task_visible` gates `pair` by membership and
   lets a cross-task's author see their own given task. Users in no pair don't get the task at all.

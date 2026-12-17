@@ -306,7 +306,7 @@ async def cross_task_of(
 
 
 def pair_both_submitted() -> ColumnElement[bool]:
-    """Both members of the selected TaskPair have answers awaiting review or accepted."""
+    """Both members of the selected TaskPair have handed in work at least once."""
     cross_task = aliased(Task)
     cross_assignment = aliased(TaskAssignment)
     submitted_members = (
@@ -323,7 +323,9 @@ def pair_both_submitted() -> ColumnElement[bool]:
         .where(
             cross_task.pair_id == TaskPair.id,
             cross_task.deleted_at.is_(None),
-            cross_assignment.status.in_(("submitted", "accepted")),
+            select(TaskSubmission.id)
+            .where(TaskSubmission.assignment_id == cross_assignment.id)
+            .exists(),
         )
         .correlate(TaskPair)
         .scalar_subquery()
