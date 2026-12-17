@@ -389,9 +389,18 @@ export function useReview() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ assignmentId, action, comment }: ReviewBody) =>
-      http.post<null>(`/api/tasks/assignments/${assignmentId}/review`, { action, comment }),
-    onSuccess: (_r, { taskId }) => {
-      qc.invalidateQueries({ queryKey: taskSubmissionsKey(taskId) })
+      http.post<TaskTrackOut>(`/api/tasks/assignments/${assignmentId}/review`, { action, comment }),
+    onSuccess: (reviewed, { taskId }) => {
+      const submissionsKey = taskSubmissionsKey(taskId)
+      qc.setQueryData<TaskTrackOut[]>(submissionsKey, (tracks) =>
+        tracks?.map((track) =>
+          track.assignment_id === reviewed.assignment_id &&
+          track.submissions.length <= reviewed.submissions.length
+            ? reviewed
+            : track,
+        ),
+      )
+      qc.invalidateQueries({ queryKey: submissionsKey })
       qc.invalidateQueries({ queryKey: adminAssignmentsKey(taskId) })
       qc.invalidateQueries({ queryKey: taskKey(taskId) })
       qc.invalidateQueries({ queryKey: tasksKey })
