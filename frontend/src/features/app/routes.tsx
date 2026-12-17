@@ -35,6 +35,7 @@ import { ArgonautDetail } from '../argonauts/ArgonautDetail'
 import { SupportScreen } from '../support/SupportScreen'
 import { TorchLocked } from './TorchLocked'
 import type { NavBadges } from './useNavBadges'
+import { findNewsRoom } from './newsRoom'
 import { useAccessContext, type Access } from './RequireAccess'
 
 // Раздел «Генные ключи» тянет 64 markdown-файла — держим его в отдельном чанке,
@@ -117,9 +118,7 @@ function NewsRedirect() {
   const { isAdmin } = useAccessContext()
   const currentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
   if (!rooms) return <div className="center grow"><Spinner /></div>
-  const news = (isAdmin && currentIntakeId != null
-    ? rooms.find((r) => r.is_news && r.intake_id === currentIntakeId)
-    : undefined) ?? rooms.find((r) => r.is_news)
+  const news = findNewsRoom(rooms, isAdmin, currentIntakeId)
   if (!news) return <Navigate to="/chats" replace />
   const segment = news.type === 'channel' ? 'diaries' : 'chats'
   return <Navigate to={`/${segment}/${news.id}`} replace />

@@ -244,7 +244,8 @@ export function TaskDetail() {
 
   // Автор перекрёстной задачи (участник, выдавший её партнёру внутри пары) —
   // он видит трек партнёра и вправе принять/вернуть, как админ по обычной задаче.
-  const isCrossAuthor = task.pair_id != null && task.created_by === user?.id
+  const isCrossTask = task.pair_id != null
+  const isCrossAuthor = isCrossTask && task.created_by === user?.id
   const canReview = isAdmin || isCrossAuthor
 
   const list = tracks ?? []
@@ -376,6 +377,7 @@ export function TaskDetail() {
           tracks={sectionTracks}
           taskId={id}
           canReview={canReview}
+          isCrossTask={isCrossTask}
         />
       )}
     </div>
@@ -416,19 +418,18 @@ function ReturnedFeedback({ track }: { track: TaskTrackOut }) {
   )
 }
 
-// Трек «требует внимания», пока не принят (есть сдача на проверке или возвращён).
-const PENDING_STATUSES = new Set(['submitted', 'returned'])
-
 function TracksSection({
   title,
   tracks,
   taskId,
   canReview,
+  isCrossTask,
 }: {
   title: string
   tracks: TaskTrackOut[]
   taskId: number
   canReview: boolean
+  isCrossTask: boolean
 }) {
   if (tracks.length === 0) {
     return (
@@ -439,10 +440,12 @@ function TracksSection({
     )
   }
 
-  const pending = tracks.filter((t) => PENDING_STATUSES.has(t.status))
+  const isPending = ({ status }: TaskTrackOut) =>
+    status === 'submitted' || (!isCrossTask && status === 'returned')
+  const pending = tracks.filter(isPending)
   const accepted = tracks.filter((t) => t.status === 'accepted')
   const other = tracks.filter(
-    (t) => !PENDING_STATUSES.has(t.status) && t.status !== 'accepted',
+    (t) => !isPending(t) && t.status !== 'accepted',
   )
 
   return (
@@ -451,17 +454,28 @@ function TracksSection({
         <section className={styles.section}>
           <h2 className={styles.sectionTitle}>На проверке ({pending.length})</h2>
           {pending.map((track) => (
-            <TrackCard key={track.assignment_id} track={track} taskId={taskId} isAdmin={canReview} />
+            <TrackCard
+              key={track.assignment_id}
+              track={track}
+              taskId={taskId}
+              isAdmin={canReview}
+              isCrossTask={isCrossTask}
+            />
           ))}
         </section>
       )}
 
-      {/* Треки без сдач (assigned) показываем проверяющему как «ожидают сдачи». */}
       {canReview && other.length > 0 && (
         <section className={styles.section}>
           <h2 className={styles.sectionTitle}>Ожидают сдачи ({other.length})</h2>
           {other.map((track) => (
-            <TrackCard key={track.assignment_id} track={track} taskId={taskId} isAdmin={canReview} />
+            <TrackCard
+              key={track.assignment_id}
+              track={track}
+              taskId={taskId}
+              isAdmin={canReview}
+              isCrossTask={isCrossTask}
+            />
           ))}
         </section>
       )}
@@ -490,11 +504,13 @@ export function TrackCard({
   track,
   taskId,
   isAdmin,
+  isCrossTask = false,
   defaultCollapsed = false,
 }: {
   track: TaskTrackOut
   taskId: number
   isAdmin: boolean
+  isCrossTask?: boolean
   defaultCollapsed?: boolean
 }) {
   const users = useUsersMap()
@@ -510,6 +526,10 @@ export function TrackCard({
   // дозадаётся (assigned/returned) — тот же принцип, что и у композера сдачи.
   const canComment =
     !user?.graduated_at || track.status === 'assigned' || track.status === 'returned'
+  const waitingForResubmission = isAdmin && isCrossTask && track.status === 'returned'
+  const showReviewActions = isAdmin && (
+    isCrossTask ? track.status === 'submitted' : track.status !== 'accepted'
+  )
 
   function accept() {
     if (review.isPending) return
@@ -558,7 +578,9 @@ export function TrackCard({
         <span className={styles.trackName}>{name}</span>
         <div className={styles.trackChips}>
           <Chip kind={trackChipKind(track.status)}>
-            {TRACK_STATUS_LABEL[track.status] ?? track.status}
+            {waitingForResubmission
+              ? 'Возвращена на доработку'
+              : TRACK_STATUS_LABEL[track.status] ?? track.status}
           </Chip>
           {track.late && <Chip kind="late">Сдано позже</Chip>}
         </div>
@@ -577,7 +599,7 @@ export function TrackCard({
             <div className={styles.emptyNote}>Задача принята.</div>
           )}
 
-          {isAdmin && track.status !== 'accepted' && (
+          {showReviewActions && (
             <div className={styles.reviewActions}>
               <Button type="button" onClick={accept} disabled={review.isPending}>
                 Принять
@@ -595,7 +617,7 @@ export function TrackCard({
         </>
       )}
 
-      {returnOpen && (
+      {returnOpen && showReviewActions && (
         <Modal title="Вернуть на доработку" onClose={() => setReturnOpen(false)} closeOnBackdrop={false}>
           <p className={styles.emptyNote}>
             Сдача не будет засчитана, участник сможет отправить её повторно.

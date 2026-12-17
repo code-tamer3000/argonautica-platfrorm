@@ -733,12 +733,10 @@ async def test_anketa_card_has_both_accept_buttons(session: AsyncSession, monkey
     assert data == [f"acc:{app.id}", f"acw:{app.id}"]
 
 
-async def test_accept_with_comment_moves_status_and_asks_admin_for_comment(
+async def test_accept_with_comment_keeps_pending_and_asks_admin_for_comment(
     session: AsyncSession, monkeypatch: Any
 ) -> None:
-    """Тап на «Принять с комментарием» переводит заявку в choosing_plan (как обычное
-
-    «Принять»), но участнику пока ничего не уходит — только приглашение админу."""
+    """До комментария заявка остаётся submitted, участнику ничего не уходит."""
     admin_chat = 999_024
     monkeypatch.setattr(intake_bot, "ADMIN_CHAT_ID", admin_chat)
     app = IntakeApplication(
@@ -752,25 +750,25 @@ async def test_accept_with_comment_moves_status_and_asks_admin_for_comment(
     await intake_bot._handle_accept_with_comment(
         client, session,
         {
-            "id": "cb", "data": f"acw:{app.id}",
+            "id": "cb", "data": f"acw:{app.id}", "from": {"id": 1},
             "message": {"message_id": 9, "chat": {"id": admin_chat}},
         },
     )
     await session.commit()
     await session.refresh(app)
 
-    assert app.status == STATUS_CHOOSING_PLAN
-    assert app.accepted_at is not None
-    assert app.price_snapshot is not None
+    assert app.status == STATUS_SUBMITTED
+    assert app.accepted_at is None
+    assert app.price_snapshot is None
     # Ни сообщения о принятии, ни экрана тарифов участнику ещё нет.
     sends = [p for m, p in client.calls if m == "sendMessage"]
     assert all(p["chat_id"] != app.tg_id for p in sends)
     invite = sent_to(client, admin_chat)
     assert "комментарий" in invite["text"].lower()
-    # message_id приглашения приходит в ответе Telegram (result), а не в payload.
-    key = f"intakebot:acmap:{FAKE_SENT_MESSAGE_ID}"
+    # Получатель привязан к администратору, reply на приглашение не требуется.
+    key = f"intakebot:accept_pending:{admin_chat}:1"
     stored = await intake_bot.redis_client.get(key)
-    assert stored == str(app.id)
+    assert json.loads(stored)["app_id"] == app.id
     await intake_bot.redis_client.delete(key)
 
 
@@ -791,12 +789,11 @@ async def test_admin_reply_with_comment_delivers_accept_message_then_plan_list(
     await intake_bot._handle_accept_with_comment(
         client, session,
         {
-            "id": "cb", "data": f"acw:{app.id}",
+            "id": "cb", "data": f"acw:{app.id}", "from": {"id": 1},
             "message": {"message_id": 9, "chat": {"id": admin_chat}},
         },
     )
     await session.commit()
-    invite_id = FAKE_SENT_MESSAGE_ID  # id приглашения из ответа Telegram
 
     client = FakeClient()
     await intake_bot._handle_message(
@@ -805,7 +802,6 @@ async def test_admin_reply_with_comment_delivers_accept_message_then_plan_list(
             "chat": {"id": admin_chat},
             "text": "Пиши, ждём тебя на созвоне в четверг",
             "from": {"id": 1},
-            "reply_to_message": {"message_id": invite_id},
         },
     )
     await session.commit()
@@ -821,7 +817,9 @@ async def test_admin_reply_with_comment_delivers_accept_message_then_plan_list(
         b["text"] for row in plans_screen["reply_markup"]["inline_keyboard"] for b in row
     ]
     assert any(plan.name in text for text in plan_buttons)
-    assert await intake_bot.redis_client.get(f"intakebot:acmap:{invite_id}") is None
+    assert await intake_bot.redis_client.get(f"intakebot:accept_pending:{admin_chat}:1") is None
+    assert sent_to(client, admin_chat)["text"] == "✅ Отвечено"
+    assert app.status == STATUS_CHOOSING_PLAN
 
 
 async def test_admin_reply_with_photo_only_uses_send_photo(
@@ -841,12 +839,11 @@ async def test_admin_reply_with_photo_only_uses_send_photo(
     await intake_bot._handle_accept_with_comment(
         client, session,
         {
-            "id": "cb", "data": f"acw:{app.id}",
+            "id": "cb", "data": f"acw:{app.id}", "from": {"id": 1},
             "message": {"message_id": 9, "chat": {"id": admin_chat}},
         },
     )
     await session.commit()
-    invite_id = FAKE_SENT_MESSAGE_ID  # id приглашения из ответа Telegram
 
     client = FakeClient()
     await intake_bot._handle_message(
@@ -855,7 +852,6 @@ async def test_admin_reply_with_photo_only_uses_send_photo(
             "chat": {"id": admin_chat},
             "from": {"id": 1},
             "photo": [{"file_id": "comment-photo"}],
-            "reply_to_message": {"message_id": invite_id},
         },
     )
     await session.commit()
@@ -865,6 +861,48 @@ async def test_admin_reply_with_photo_only_uses_send_photo(
     assert photo_payload["caption"] == intake_bot.TEXT_ACCEPT_COMMENT_HEADER
     sends = [p for m, p in client.calls if m == "sendMessage" and p["chat_id"] == app.tg_id]
     assert len(sends) == 1  # только экран тарифов, текст ушёл как caption фото
+
+
+async def test_accept_comment_switch_restores_previous_card_and_routes_next_message(
+    session: AsyncSession, monkeypatch: Any,
+) -> None:
+    admin_chat = 999_028
+    monkeypatch.setattr(intake_bot, "ADMIN_CHAT_ID", admin_chat)
+    await make_plan(session, f"Вода-{random.randint(100, 999)}", 12000)
+    apps = [IntakeApplication(
+        tg_id=random.randint(10**9, 10**12), tg_username=name,
+        status=STATUS_SUBMITTED, about=name,
+    ) for name in ("first", "second", "incoming")]
+    session.add_all(apps)
+    await session.commit()
+    first, second, incoming = apps
+    client = FakeClient()
+    for app, card_id in ((first, 101), (second, 102)):
+        await intake_bot._handle_accept_with_comment(client, session, {
+            "id": "cb", "data": f"acw:{app.id}", "from": {"id": 1},
+            "message": {"message_id": card_id, "chat": {"id": admin_chat}},
+        })
+    restored = [p for m, p in client.calls if m == "editMessageText"
+                and p["message_id"] == 101 and p.get("reply_markup", {}).get("inline_keyboard")]
+    assert len(restored) == 1
+    assert restored[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == f"acc:{first.id}"
+    assert any("Переключились на" in p.get("text", "") for _, p in client.calls)
+    await intake_bot._send_anketa_to_admin(client, incoming)
+    # Другой администратор не расходует выбранного получателя.
+    await intake_bot._handle_message(client, session, {
+        "chat": {"id": admin_chat, "type": "supergroup"},
+        "from": {"id": 2}, "text": "чужая переписка",
+    })
+    await intake_bot._handle_message(client, session, {
+        "chat": {"id": admin_chat, "type": "supergroup"},
+        "from": {"id": 1}, "text": "Ждём тебя!",
+    })
+    assert first.status == incoming.status == STATUS_SUBMITTED
+    assert first.accepted_at is None and first.payment_deadline_at is None
+    assert second.status == STATUS_CHOOSING_PLAN
+    recipient_ids = [p["chat_id"] for m, p in client.calls if m == "sendMessage"]
+    assert second.tg_id in recipient_ids
+    assert first.tg_id not in recipient_ids and incoming.tg_id not in recipient_ids
 
 
 async def test_reply_not_matching_any_invite_falls_through_to_question_delivery(

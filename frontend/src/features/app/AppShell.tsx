@@ -17,6 +17,7 @@ import { LimboPopup } from './LimboPopup'
 import { WelcomePopup } from './WelcomePopup'
 import { ProfileMenu } from './ProfileMenu'
 import { RequireAccess, isRouteVisible, useAccessContext } from './RequireAccess'
+import { findNewsRoom } from './newsRoom'
 import { routes } from './routes'
 import { useNavBadges } from './useNavBadges'
 import styles from './appshell.module.css'
@@ -29,18 +30,13 @@ export function AppShell() {
 
   // Для подсветки нава: /news резолвится в /chats/:id или /diaries/:id, и без
   // знания id новостной комнаты её адрес неотличим от обычной (см. routes.tsx).
-  // Новостной канал не singleton (ARG-104) — с выбранной в /admin/expeditions
-  // экспедицией резолвим ИМЕННО её новости, иначе первый найденный (см.
-  // NewsRedirect в routes.tsx — та же логика).
   const { data: rooms } = useRooms()
   const currentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
   const setCurrentIntakeId = useUiStore((s) => s.setAdminCurrentIntakeId)
-  const newsRoomId = useMemo(() => {
-    const preferred = accessCtx.isAdmin && currentIntakeId != null
-      ? rooms?.find((r) => r.is_news && r.intake_id === currentIntakeId)
-      : undefined
-    return (preferred ?? rooms?.find((r) => r.is_news))?.id ?? null
-  }, [rooms, accessCtx.isAdmin, currentIntakeId])
+  const newsRoomId = useMemo(
+    () => findNewsRoom(rooms, accessCtx.isAdmin, currentIntakeId)?.id ?? null,
+    [rooms, accessCtx.isAdmin, currentIntakeId],
+  )
 
   // Дефолт «текущей экспедиции» для admin — последний начавшийся поток по МСК
   // (было null → сбивало: Задачи/КБ/Чаты/Дневники сразу показывали весь массив

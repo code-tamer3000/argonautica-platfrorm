@@ -15,6 +15,7 @@ from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.calendar import CalendarEvent, CalendarEventPlan
 from app.models.survey import SurveyResponse
@@ -302,6 +303,34 @@ async def cross_task_of(
         )
     )
     return task
+
+
+def pair_both_submitted() -> ColumnElement[bool]:
+    """Both members of the selected TaskPair have handed in work at least once."""
+    cross_task = aliased(Task)
+    cross_assignment = aliased(TaskAssignment)
+    submitted_members = (
+        select(func.count(func.distinct(cross_assignment.user_id)))
+        .select_from(cross_task)
+        .join(cross_assignment, cross_assignment.task_id == cross_task.id)
+        .join(
+            TaskPairMember,
+            and_(
+                TaskPairMember.pair_id == cross_task.pair_id,
+                TaskPairMember.user_id == cross_assignment.user_id,
+            ),
+        )
+        .where(
+            cross_task.pair_id == TaskPair.id,
+            cross_task.deleted_at.is_(None),
+            select(TaskSubmission.id)
+            .where(TaskSubmission.assignment_id == cross_assignment.id)
+            .exists(),
+        )
+        .correlate(TaskPair)
+        .scalar_subquery()
+    )
+    return submitted_members == 2
 
 
 async def recompute_pair_completion(session: AsyncSession, pair: TaskPair) -> None:
@@ -844,6 +873,17 @@ async def overdue_tasks_for(
         if deadline is not None and OVERDUE_TASKS_SINCE <= deadline < now:
             result.append((t.id, t.title, deadline))
 
+    submitted_pair = (
+        select(TaskPair.id)
+        .join(TaskPairMember, TaskPairMember.pair_id == TaskPair.id)
+        .where(
+            TaskPair.task_id == Task.id,
+            TaskPair.deleted_at.is_(None),
+            TaskPairMember.user_id == user.id,
+            pair_both_submitted(),
+        )
+        .exists()
+    )
     individual_rows = await session.execute(
         select(Task.id, Task.title, Task.deadline_at)
         .join(TaskAssignment, TaskAssignment.task_id == Task.id)
@@ -855,6 +895,7 @@ async def overdue_tasks_for(
             Task.deadline_at < now,
             TaskAssignment.user_id == user.id,
             TaskAssignment.status.in_(_OVERDUE_ASSIGNMENT_STATUSES),
+            or_(Task.type != "pair", ~submitted_pair),
         )
     )
     for task_id, title, deadline_at in individual_rows.all():

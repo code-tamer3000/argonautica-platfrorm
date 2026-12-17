@@ -8,6 +8,8 @@
 Проверяем авторизацию на каждом запросе (анти-IDOR): не-член пары не видит и не
 трогает чужие пары/задачи/встречи.
 """
+from datetime import UTC, datetime, timedelta
+
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -341,6 +343,59 @@ async def test_pair_completes_when_both_cross_tasks_accepted(
     )
     a_task = await _get_task(client, a_h, task["id"])
     assert a_task["my_status"] != "accepted"
+
+
+async def test_pair_with_both_answers_stays_exempt_from_overdue_after_return(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    admin = await make_user(role="admin")
+    a = await make_user()
+    b = await make_user()
+    admin_h = await _headers(client, admin)
+    a_h = await _headers(client, a)
+    b_h = await _headers(client, b)
+    task = await _create_pair_task(
+        client,
+        admin_h,
+        [[a.id, b.id]],
+        deadline_at=(datetime.now(UTC) - timedelta(hours=2)).isoformat(),
+    )
+    task_id = task["id"]
+    pair_id = _my_pair(await _get_task(client, a_h, task_id), a.id)["pair_id"]
+    base = f"/api/tasks/{task_id}/pairs/{pair_id}/cross-task"
+    cross_ab = (await client.post(base, headers=a_h, json={"title": "AB"})).json()["id"]
+    cross_ba = (await client.post(base, headers=b_h, json={"title": "BA"})).json()["id"]
+
+    async def assert_pair_state(both_submitted: bool) -> None:
+        for headers in (a_h, b_h):
+            tasks = await client.get("/api/tasks", headers=headers)
+            assert tasks.status_code == 200, tasks.text
+            parent = next(t for t in tasks.json()["items"] if t["id"] == task_id)
+            assert parent["pairs"][0]["both_submitted"] is both_submitted
+            assert parent["my_status"] == "assigned"
+
+            stats = await client.get("/api/dynamics/my-stats", headers=headers)
+            assert stats.status_code == 200, stats.text
+            overdue_ids = {t["task_id"] for t in stats.json()["overdue_tasks"]}
+            assert (task_id in overdue_ids) is (not both_submitted)
+
+    assert (await client.post(
+        f"/api/tasks/{cross_ab}/submissions", headers=b_h, json={"body": "Ответ B"}
+    )).status_code == 201
+    await assert_pair_state(False)
+
+    assert (await client.post(
+        f"/api/tasks/{cross_ba}/submissions", headers=a_h, json={"body": "Ответ A"}
+    )).status_code == 201
+    await assert_pair_state(True)
+
+    assignment_id = await _cross_assignment_id(client, admin_h, cross_ab)
+    review_url = f"/api/tasks/assignments/{assignment_id}/review"
+    assert (await client.post(review_url, headers=a_h, json={"action": "accept"})).status_code == 200
+    await assert_pair_state(True)
+
+    assert (await client.post(review_url, headers=a_h, json={"action": "return"})).status_code == 200
+    await assert_pair_state(True)
 
 
 # --- админ: замена участника и удаление пары -------------------------------

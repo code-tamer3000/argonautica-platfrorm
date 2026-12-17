@@ -272,12 +272,8 @@ CB_ENROLL = "svc_en"  # вернувшийся записывается в но�
 TEXT_STEP_DONE = "Этот шаг уже пройден."
 
 # --- «Принять с комментарием» (ARG-124) -----------------------------------------
-# Экран тарифов заявителю уходит не сразу по тапу, а только после того, как админ
-# ответит (reply) на служебное приглашение — вместе с текстом принятия и его
-# комментарием. Redis хранит {message_id приглашения → app_id}, тот же TTL, что у
-# intakebot:await_q:* (см. AWAIT_QUESTION_TTL_SEC) — если админ передумал отвечать,
-# запись протухнет сама, отдельного таймаута/напоминания не заводим (см. ARG-124
-# «Границы»).
+# До комментария заявка остаётся в ожидании. Получатель хранится в Redis
+# отдельно для каждого администратора; новая заявка его не переключает.
 
 TEXT_ASK_ACCEPT_COMMENT = (
     "✍️ Напиши комментарий одним сообщением (текст и/или фото) — я передам его "
@@ -1227,13 +1223,7 @@ async def _handle_accept(client: httpx.AsyncClient, session: AsyncSession, cb: d
 async def _handle_accept_with_comment(
     client: httpx.AsyncClient, session: AsyncSession, cb: dict[str, Any]
 ) -> None:
-    """«Принять с комментарием» (ARG-124): та же смена статуса, что и «Принять», но
-
-    экран тарифов заявителю не уходит сразу — сперва бот просит у админа текст/фото
-    реплаем на служебное приглашение (см. `_deliver_accept_comment`), и только тогда
-    заявитель получает и сообщение о принятии с комментарием, и следом список
-    тарифов.
-    """
+    """Выбираем получателя следующего сообщения администратора без reply."""
     chat_id = (cb.get("message") or {}).get("chat", {}).get("id")
     if chat_id != ADMIN_CHAT_ID:
         return
@@ -1243,24 +1233,40 @@ async def _handle_accept_with_comment(
         await _answer_callback(client, cb["id"], "Уже обработано", alert=True)
         return
     assert app is not None
-    _, discounted = await _accept_application(client, session, app)
-    await _answer_callback(client, cb["id"], "Принято, жду комментарий")
-
-    tag = _user_tag(app.tg_username, app.tg_id)
-    message_id = (cb.get("message") or {}).get("message_id")
-    await _edit_anketa_accepted(client, app, tag, message_id, discounted=discounted)
-
-    invite = await _send(
-        client, ADMIN_CHAT_ID,  # type: ignore[arg-type]
-        TEXT_ASK_ACCEPT_COMMENT.format(tag=html.escape(tag)),
+    admin_id = (cb.get("from") or {}).get("id", chat_id)
+    pending_key = f"intakebot:accept_pending:{chat_id}:{admin_id}"
+    previous_raw = await redis_client.get(pending_key)
+    notice = ""
+    if previous_raw:
+        previous = json.loads(previous_raw)
+        old = await session.get(IntakeApplication, previous["app_id"])
+        if old is not None and _accept_application_gate(old):
+            old_tag = _user_tag(old.tg_username, old.tg_id)
+            await _edit_text(
+                client, chat_id, previous["message_id"],
+                f"📝 <b>Заявка от {html.escape(old_tag)}</b>\n\n{html.escape(old.about or '')}",
+                reply_markup={"inline_keyboard": [[
+                    {"text": "✅ Принять", "callback_data": f"acc:{old.id}"},
+                    {"text": "💬 Принять с комментарием", "callback_data": f"acw:{old.id}"},
+                ]]},
+            )
+            if old.id != app.id:
+                notice = f"Вы ещё не ответили {html.escape(old_tag)}. Переключились на "
+    tag = html.escape(_user_tag(app.tg_username, app.tg_id))
+    message_id = cb["message"]["message_id"]
+    await _edit_text(
+        client, chat_id, message_id,
+        f"📝 <b>Заявка от {tag}</b> — ✍️ Ожидает комментарий\n\n{html.escape(app.about or '')}",
+        reply_markup={"inline_keyboard": []},
     )
-    if invite is not None:
-        await redis_client.set(
-            f"intakebot:acmap:{invite['message_id']}", str(app.id), ex=AWAIT_QUESTION_TTL_SEC,
-        )
-    print(
-        f"[action] заявка #{app.id} ({tag}) принята с комментарием — жду текст от админа",
-        flush=True,
+    await redis_client.set(
+        pending_key, json.dumps({"app_id": app.id, "message_id": message_id}),
+    )
+    await _answer_callback(client, cb["id"], "Жду комментарий")
+    await _send(
+        client, chat_id,
+        (f"{notice}{tag}.\n" if notice else "")
+        + TEXT_ASK_ACCEPT_COMMENT.format(tag=tag),
     )
 
 
@@ -1275,6 +1281,8 @@ async def _deliver_accept_comment(
     app = await session.get(IntakeApplication, app_id)
     if app is None:
         return
+    if _accept_application_gate(app):
+        await _accept_application(client, session, app)
     comment = (message.get("text") or message.get("caption") or "").strip()
     photo = message.get("photo")
     body = TEXT_ACCEPT_COMMENT_HEADER
@@ -1287,7 +1295,7 @@ async def _deliver_accept_comment(
         await _send(client, app.tg_id, body)
     await _send_plan_list(client, session, app.tg_id, app)
     if ADMIN_CHAT_ID is not None:
-        await _send(client, ADMIN_CHAT_ID, "✅ Комментарий отправлен заявителю вместе со списком тарифов.")
+        await _send(client, ADMIN_CHAT_ID, "✅ Отвечено")
 
 
 def _plan_screen_context(
@@ -2101,6 +2109,20 @@ async def _handle_message(client: httpx.AsyncClient, session: AsyncSession, mess
 
     # Ответ админа reply на пересланный вопрос → доставить участнику.
     if ADMIN_CHAT_ID is not None and chat_id == ADMIN_CHAT_ID:
+        pending_key = f"intakebot:accept_pending:{chat_id}:{tg_id}"
+        pending_raw = await redis_client.get(pending_key)
+        if pending_raw and not text.startswith("/") and (text or message.get("photo")):
+            pending = json.loads(pending_raw)
+            app = await session.get(IntakeApplication, pending["app_id"])
+            if _accept_application_gate(app):
+                assert app is not None
+                await _deliver_accept_comment(client, session, app.id, message)
+                await _edit_anketa_accepted(
+                    client, app, _user_tag(app.tg_username, app.tg_id), pending["message_id"],
+                )
+                await redis_client.delete(pending_key)
+                return
+            await redis_client.delete(pending_key)
         reply_to = message.get("reply_to_message")
         # Reply на приглашение «Принять с комментарием» (ARG-124) — раньше остальных
         # веток, это тоже reply, но не на пересланный вопрос заявителя.
