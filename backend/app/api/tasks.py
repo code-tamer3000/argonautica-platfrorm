@@ -100,6 +100,7 @@ from app.services.tasks import (
     recompute_pair_completion,
     required_task_ids_snapshot,
     sync_task_calendar_event,
+    task_participant_plan_clause,
     task_status,
 )
 from app.services.users import avatar_url
@@ -1518,7 +1519,7 @@ async def list_task_assignments(
     if task.intake_id is not None:
         filters.append(User.intake_id == task.intake_id)
     if plan_ids:
-        filters.append(User.plan_id.in_(plan_ids))
+        filters.append(task_participant_plan_clause(plan_ids))
     participants = (
         await session.execute(select(User).where(*filters).order_by(User.display_name))
     ).scalars().all()
