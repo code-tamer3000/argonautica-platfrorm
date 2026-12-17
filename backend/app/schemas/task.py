@@ -128,6 +128,7 @@ class PairOut(BaseModel):
 
     pair_id: int
     members: list[PairMemberOut]
+    both_submitted: bool
     meeting_at: datetime | None
     viewer_user_id: int | None
     can_manage_meeting: bool  # смотрящий — организатор встречи этой пары

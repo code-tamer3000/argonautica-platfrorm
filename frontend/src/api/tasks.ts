@@ -64,6 +64,7 @@ export interface PairMemberOut {
 export interface PairOut {
   pair_id: number
   members: PairMemberOut[]
+  both_submitted: boolean
   meeting_at: string | null
   viewer_user_id: number | null // чьими глазами смотрим (null у админа-неучастника)
   can_manage_meeting: boolean
