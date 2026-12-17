@@ -577,12 +577,9 @@ export function TrackCard({
         <Avatar name={name} url={submitter?.avatar_url} size={32} />
         <span className={styles.trackName}>{name}</span>
         <div className={styles.trackChips}>
-          <Chip
-            kind={trackChipKind(track.status)}
-            className={waitingForResubmission ? styles.waitingForResubmission : undefined}
-          >
+          <Chip kind={trackChipKind(track.status)}>
             {waitingForResubmission
-              ? 'Возвращено на доработку · ждём новую сдачу'
+              ? 'Возвращена на доработку'
               : TRACK_STATUS_LABEL[track.status] ?? track.status}
           </Chip>
           {track.late && <Chip kind="late">Сдано позже</Chip>}
