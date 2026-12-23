@@ -121,6 +121,7 @@ class RoomOut(BaseModel):
     # «текущего потока» (пикер пересылки, ForwardPicker.tsx) без похода в
     # admin-only /api/admin/users. None — пир без набора (историческая запись).
     peer_intake_id: int | None = None
+    peer_is_intake_navigator: bool = False
 
 
 class AddMemberRequest(BaseModel):

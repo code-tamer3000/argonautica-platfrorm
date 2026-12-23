@@ -30,9 +30,7 @@ interface Props {
   // Корень, чей тред развёрнут прямо в ленте (аккордеон под сообщением). null → все свёрнуты.
   expandedThreadId?: number | null
   canPin?: boolean
-  // Раздел «Факел» (ARG-158) — пробрасывается дальше в InlineThread (свой
-  // независимый useMessageMenu), см. пояснение в useMessageMenu.Options.
-  torchScope?: boolean
+  readOnlyAfterGraduation: boolean
   // Новостной канал (room.is_news) — пробрасывается в MessageItem/InlineThread,
   // см. MessageItem.Props.isNews.
   isNews?: boolean
@@ -60,7 +58,7 @@ interface Props {
 
 export const MessageList = forwardRef<MessageListHandle, Props>(function MessageList(
   { roomId, messages, hasMore, loadMore, loading, users, selectedMsgId, highlightedMsgId,
-    expandedThreadId, canPin, torchScope, isNews, markdown, onToggleThread, onForward,
+    expandedThreadId, canPin, readOnlyAfterGraduation, isNews, markdown, onToggleThread, onForward,
     onQuote, onQuoteJump, onOpenMenu, onAtBottomChange, onScrolledUpChange,
     onSwipeReply, swipeEnabled = true },
   ref,
@@ -215,7 +213,7 @@ export const MessageList = forwardRef<MessageListHandle, Props>(function Message
               onQuote={onQuote}
               onQuoteJump={onQuoteJump}
               onOpenMenu={onOpenMenu}
-              torchScope={torchScope}
+              readOnlyAfterGraduation={readOnlyAfterGraduation}
               isNews={isNews}
             />
             {expandedThreadId === m.id && (
@@ -223,7 +221,7 @@ export const MessageList = forwardRef<MessageListHandle, Props>(function Message
                 roomId={roomId}
                 rootId={m.id}
                 canPin={canPin}
-                torchScope={torchScope}
+                readOnlyAfterGraduation={readOnlyAfterGraduation}
                 isNews={isNews}
                 markdown={markdown}
                 onForward={onForward}

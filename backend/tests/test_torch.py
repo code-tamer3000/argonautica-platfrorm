@@ -9,6 +9,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.notification import Notification
 from app.models.room import Room, RoomMember
 from app.models.user import User
 
@@ -411,6 +412,50 @@ async def test_intake_texts_override_popup_and_stub(
         json={"torch_stub_text": ""},
     )
     assert (await client.get("/api/torch/stub", headers=ret_h)).json()["stub_text"] != "Подай заявку"
+
+
+async def test_intake_can_hide_torch_and_access_notifications(
+    client: AsyncClient, make_user: MakeUser, session: AsyncSession
+) -> None:
+    hidden_start = date(2092, 1, 22)
+    admin = await make_user(role="admin", intake_starts_on=hidden_start)
+    graduated_at = datetime.now(UTC)
+    hidden = await make_user(graduated_at=graduated_at, intake_starts_on=hidden_start)
+    visible = await make_user(graduated_at=graduated_at)
+    admin_h = await _headers(client, admin)
+    hidden_h = await _headers(client, hidden)
+    visible_h = await _headers(client, visible)
+    session.add_all([
+        Notification(user_id=hidden.id, kind="torch_granted"),
+        Notification(user_id=hidden.id, kind="admin", title="Другое уведомление"),
+    ])
+    await session.commit()
+
+    patch = await client.patch(
+        f"/api/admin/intakes/{hidden.intake_id}/torch",
+        headers=admin_h,
+        json={"torch_hidden": True},
+    )
+    assert patch.status_code == 200, patch.text
+    assert patch.json()["torch_hidden"] is True
+    for headers, is_hidden in ((hidden_h, True), (visible_h, False), (admin_h, False)):
+        me = await client.get("/api/auth/me", headers=headers)
+        assert me.json()["intake_torch_hidden"] is is_hidden
+        stub = await client.get("/api/torch/stub", headers=headers)
+        assert stub.status_code == (403 if is_hidden else 200)
+
+    assert (await client.post("/api/torch/apply", headers=hidden_h)).status_code == 403
+    grant = await client.post(
+        "/api/admin/torch/grant", headers=admin_h, json={"user_ids": [hidden.id, visible.id]}
+    )
+    assert grant.status_code == 204, grant.text
+    await session.refresh(hidden)
+    await session.refresh(visible)
+    assert not hidden.torch_unlocked and visible.torch_unlocked
+
+    feed = (await client.get("/api/notifications", headers=hidden_h)).json()
+    assert [item["kind"] for item in feed["items"]] == ["admin"]
+    assert feed["unread_count"] == 1
 
 
 async def test_kb_bridge_for_club_members(

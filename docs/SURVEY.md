@@ -82,10 +82,10 @@ Deleted/soft-deleted or intake-mismatched tasks are simply excluded — the gate
 blocks on something the participant can no longer act on. The gate doesn't touch
 `GraduationPopup` or `POST/GET /api/survey`'s own gift flow — it's a separate read on
 top of `graduated_at`, not a new lock on submitting the survey itself.
-- **Рубка becomes read-only**: full history everywhere (DMs, diary, channels), no
-  writing — `assert_can_write` refuses with `GRADUATED_MESSAGE`, WS `typing` is
-  dropped, and the composer is replaced by the «Аргонавт, ты прошёл Экспедицию»
-  notice. See [MESSAGES.md](MESSAGES.md).
+- **Рубка** keeps the full history. Graduates can start or continue a DM with
+  a navigator in their current intake using «Написать навигатору», including when
+  their intake hides the Grotto. Other Rubka chats, diaries, and channels are
+  read-only. News reactions remain available. See [MESSAGES.md](MESSAGES.md).
 
 Каюта is deliberately untouched — it is private journaling, not part of the
 expedition track.

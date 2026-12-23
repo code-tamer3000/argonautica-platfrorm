@@ -10,7 +10,6 @@ import { renderMarkdown } from '../../lib/markdown'
 import { renderMessageText } from '../../lib/messageText'
 import { discard as outboxDiscard, retry as outboxRetry } from '../../lib/outbox'
 import type { MessageOut, PublicUserOut, QuoteKind, QuotedMessageOut } from '../../lib/types'
-import { useAuth } from '../auth/AuthContext'
 import { useUiStore } from '../../stores/ui'
 import { PlaylistCard } from '../../components/PlaylistCard'
 import { Attachment } from './Attachment'
@@ -55,8 +54,7 @@ interface Props {
   onQuote?: (msg: MessageOut) => void
   // Тап по сообщению → открыть контекстное меню действий (позиция = rect сообщения).
   onOpenMenu?: (msg: MessageOut, anchor: DOMRect) => void
-  // См. useMessageMenu.Options.torchScope — та же оговорка про реакции.
-  torchScope?: boolean
+  readOnlyAfterGraduation: boolean
   // Новостной канал (room.is_news) — второе, более узкое исключение из «выпускник
   // не пишет»: там разрешена только реакция, не полноценная запись (см. canReact ниже).
   isNews?: boolean
@@ -81,19 +79,12 @@ function MessageItemInner({
   onQuoteJump,
   onQuote,
   onOpenMenu,
-  torchScope,
+  readOnlyAfterGraduation,
   isNews,
 }: Props) {
   const stickerMap = useStickerMap()
   const toggleReaction = useToggleReaction(msg.room_id)
-  const { user } = useAuth()
-  // Выпускник реакцию поставить не может — тот же барьер, что и на остальную
-  // запись (см. isGraduated в useMessageMenu.tsx), с тем же torch_scope-исключением.
-  // Второе исключение — новостной канал (isNews): там выпускник не пишет и не
-  // отвечает, но реагировать может (см. assert_can_write(..., reaction=True) в
-  // backend/app/services/rooms.py). Наблюдатель сюда не попадает: чат для него
-  // закрыт целиком на уровне assert_room_access.
-  const canReact = !user?.graduated_at || torchScope || isNews
+  const canReact = !readOnlyAfterGraduation || isNews
   const navigate = useNavigate()
   const mentionUsers = useUsersByUsername()
 

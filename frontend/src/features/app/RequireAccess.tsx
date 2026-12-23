@@ -24,9 +24,7 @@ export interface AccessContext {
   // держателю самого дешёвого тарифа раздел закрыт целиком — две независимые
   // группы с урезанным доступом (см. is_cheap_tariff на бэке).
   canRoster: boolean
-  // Клуб «Факел» (ARG-54): пункт меню виден выпустившимся (независимо от
-  // torch_unlocked — тумблер решает, что внутри: заглушка или чат) и админу
-  // всегда, даже без собственного graduated_at.
+  // Грот виден админам и выпускникам потоков, для которых он включён.
   canTorch: boolean
 }
 
@@ -39,7 +37,7 @@ export function useAccessContext(): AccessContext {
     canCabin: !isObserver && (!!user?.can_access_cabin || !!user?.can_view_cabin_entries || user?.role === 'admin'),
     isAdmin: user?.role === 'admin',
     canRoster: !isObserver && !user?.is_cheap_tariff,
-    canTorch: user?.role === 'admin' || !!user?.graduated_at,
+    canTorch: user?.role === 'admin' || (!!user?.graduated_at && !user.intake_torch_hidden),
   }
 }
 

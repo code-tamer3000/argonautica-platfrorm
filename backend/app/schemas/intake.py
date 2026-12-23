@@ -48,14 +48,15 @@ class IntakeOut(BaseModel):
     graduation_popup_text: str | None = None
     torch_stub_text: str | None = None
     torch_kb_intake_id: int | None = None
+    torch_hidden: bool = False
 
 
 class IntakeTorchRequest(BaseModel):
-    """PATCH /api/admin/intakes/{id}/torch: тексты клуба потока и мост к базе знаний
-    другого потока. Поле не передано — не меняется; пустая строка/null — сброс."""
+    """Частичная правка видимости Грота, текстов и моста к базе знаний потока."""
 
     model_config = ConfigDict(extra="forbid")
 
     graduation_popup_text: str | None = None
     torch_stub_text: str | None = None
     torch_kb_intake_id: int | None = None
+    torch_hidden: bool = False

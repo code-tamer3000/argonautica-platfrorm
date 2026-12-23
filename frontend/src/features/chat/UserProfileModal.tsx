@@ -14,6 +14,7 @@ interface Props {
   onClose: () => void
   // Открыть DM с этим пользователем (создаёт/находит комнату и выбирает её).
   onOpenDm?: (roomId: number) => void
+  allowWrite?: boolean
   // Dm создаётся внутри раздела «Факел» (ARG-54, часть 2) — см. docs/TORCH.md.
   torch?: boolean
 }
@@ -21,7 +22,9 @@ interface Props {
 const roleLabel = (role: string): string =>
   role === 'admin' ? 'Администратор' : 'Участник'
 
-export function UserProfileModal({ profile, onClose, onOpenDm, torch = false }: Props) {
+export function UserProfileModal({
+  profile, onClose, onOpenDm, allowWrite = true, torch = false,
+}: Props) {
   const { user: me } = useAuth()
   const createRoom = useCreateRoom()
   const setDmPeer = useUiStore((s) => s.setDmPeer)
@@ -46,7 +49,7 @@ export function UserProfileModal({ profile, onClose, onOpenDm, torch = false }: 
         <div className={styles.profileUsername}>@{profile.username}</div>
         <div className={styles.profileRole}>{roleLabel(profile.role)}</div>
         {profile.bio && <div className={styles.profileBio}>{profile.bio}</div>}
-        {!isMe && (
+        {!isMe && allowWrite && (
           <Button variant="gold" onClick={handleWrite} disabled={createRoom.isPending}>
             {createRoom.isPending ? <Spinner size={16} /> : 'Написать сообщение'}
           </Button>

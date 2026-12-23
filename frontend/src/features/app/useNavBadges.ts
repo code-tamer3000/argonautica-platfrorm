@@ -3,6 +3,7 @@ import { useRooms } from '../../api/rooms'
 import { useTasks } from '../../api/tasks'
 import { useUiStore } from '../../stores/ui'
 import { useAuth } from '../auth/AuthContext'
+import { isGrottoRoom } from '../chat/util'
 import { findNewsRoom } from './newsRoom'
 
 export interface NavBadges {
@@ -30,18 +31,15 @@ export function useNavBadges(): NavBadges {
     let channels = 0
     let torch = 0
     const news = findNewsRoom(rooms, isAdmin, currentIntakeId)?.unread_count ?? 0
-    // Чаты раздела «Грот» (torch_scope) считаем на его пункт меню, а не на «Рубку» —
-    // но только когда раздел самому пользователю открыт: пока он закрыт заглушкой,
-    // такие комнаты (заявка) живут в Рубке (см. RoomList.torchLocked).
-    const torchOpen = isAdmin || !!user?.torch_unlocked
+    // Бейдж относится к тому разделу, в котором показывается комната.
     for (const r of rooms ?? []) {
       if (r.is_news) continue
-      if (r.torch_scope && torchOpen) torch += r.unread_count
+      if (isGrottoRoom(r, user)) torch += r.unread_count
       else if (r.type === 'dm' || r.type === 'group') chats += r.unread_count
       else if (r.type === 'channel') channels += r.unread_count
     }
     // Админ задачи не выполняет — бейдж «Задачи» для него всегда пуст.
     const taskBadge = isAdmin ? 0 : (tasks?.attention_count ?? 0)
     return { chats, channels, news, rubka: chats + channels, torch, tasks: taskBadge }
-  }, [rooms, tasks, isAdmin, currentIntakeId, user?.torch_unlocked])
+  }, [rooms, tasks, isAdmin, currentIntakeId, user])
 }

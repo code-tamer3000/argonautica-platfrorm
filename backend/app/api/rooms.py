@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import and_, delete, exists, false, func, or_, select, true, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, load_only
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import CompoundSelect
 
@@ -34,6 +34,7 @@ from app.schemas.room import (
     UpdateGroupReadonlyRequest,
     UpdateRoomAvatarRequest,
 )
+from app.services.graduation import assert_not_graduated
 from app.services.media import presign_asset_urls
 from app.services.rooms import (
     assert_peer_visible,
@@ -47,6 +48,8 @@ from app.services.visibility import (
     can_message_admin,
     cohort_plan_ranks,
     is_cheap_tariff,
+    is_intake_navigator,
+    is_torch_hidden,
     plan_visibility_clause,
     user_rank,
 )
@@ -168,7 +171,10 @@ async def create_room(
     response: Response,
 ) -> Room | RoomOut:
     """Создать комнату. Правила доступа зависят от типа (см. модуль)."""
-    if body.torch and not (current_user.role == "admin" or current_user.torch_unlocked):
+    if body.torch and (
+        not (current_user.role == "admin" or current_user.torch_unlocked)
+        or await is_torch_hidden(session, current_user)
+    ):
         # Раздел «Факел» — своё право на создание (dm И группа), не
         # can_create_groups (та настройка про обычные группы Рубки, админ может
         # её отнять независимо от клуба) и не видимость пира — сам инициатор
@@ -185,6 +191,8 @@ async def create_room(
     name = _validate_room_name(body.name)
 
     if body.type == "group":
+        if not body.torch and current_user.role != "admin":
+            assert_not_graduated(current_user)
         if not body.torch and not current_user.can_create_groups:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN, "Not allowed to create groups"
@@ -424,40 +432,23 @@ async def list_rooms(
         )
         dm_peer_map = {rid: uid for rid, uid in peer_rows.all()}
 
-    # intake_id пира — батчем, чтобы клиент мог сузить dm-список до текущего
-    # потока (пикер пересылки, ForwardPicker.tsx) без похода в admin-only
-    # /api/admin/users (см. RoomOut.peer_intake_id).
-    peer_intake_map: dict[int, int | None] = {}
+    peers: dict[int, User] = {}
     if dm_peer_map:
-        peer_intake_rows = await session.execute(
-            select(User.id, User.intake_id).where(
-                User.id.in_(set(dm_peer_map.values()))
-            )
+        peer_rows = await session.scalars(
+            select(User)
+            .options(load_only(User.id, User.intake_id, User.role, User.is_navigator))
+            .where(User.id.in_(set(dm_peer_map.values())))
         )
-        peer_intake_map = {uid: intake_id for uid, intake_id in peer_intake_rows.all()}
+        peers = {peer.id: peer for peer in peer_rows}
 
     # Одностороннее ограничение записи в dm с админом (ARG-110, часть B): пир —
     # НЕ-навигатор-админ и у смотрящего нет рангового права ему писать. Админ
     # сам никогда не блокируется (dm_peer_map тут ни при чём для него). Снимается
     # навсегда, если этот админ уже написал сюда первым (`dm_unlocked_by_admin`,
     # см. services/rooms.py `unlock_dm_by_admin_message`).
-    dm_write_locked: dict[int, bool] = {}
-    if current_user.role != "admin" and dm_peer_map:
-        peer_admins = (
-            await session.execute(
-                select(User.id, User.is_navigator).where(
-                    User.id.in_(set(dm_peer_map.values())), User.role == "admin"
-                )
-            )
-        ).all()
-        admin_navigator_map = {uid: nav for uid, nav in peer_admins}
-        room_by_id = {room.id: room for room in rooms}
-        for room_id, peer_id in dm_peer_map.items():
-            is_navigator = admin_navigator_map.get(peer_id)
-            if is_navigator is False and not room_by_id[room_id].dm_unlocked_by_admin:
-                dm_write_locked[room_id] = not can_message_admin(
-                    user_rank(current_user, ranks), ranks
-                )
+    tariff_without_reply = current_user.role != "admin" and not can_message_admin(
+        user_rank(current_user, ranks), ranks,
+    )
 
     # Комнаты подгрупп потока — тоже батчем: клиент вешает на них виджет голосования.
     node_rows = await session.execute(
@@ -501,9 +492,18 @@ async def list_rooms(
         item.unread_count = unread.get(room.id, 0)
         if room.type == "dm":
             item.peer_id = dm_peer_map.get(room.id)
-            item.dm_write_locked = dm_write_locked.get(room.id, False)
             if item.peer_id is not None:
-                item.peer_intake_id = peer_intake_map.get(item.peer_id)
+                peer = peers.get(item.peer_id)
+                if peer is not None:
+                    item.peer_intake_id = peer.intake_id
+                    item.peer_is_intake_navigator = is_intake_navigator(current_user, peer)
+                    item.dm_write_locked = (
+                        tariff_without_reply
+                        and peer.role == "admin"
+                        and not peer.is_navigator
+                        and not room.dm_unlocked_by_admin
+                        and not room.torch_scope
+                    )
         node = stream_map.get(room.id)
         if node is not None:
             item.stream_node_id, item.stream_task_id = node
@@ -574,7 +574,9 @@ async def get_room(
         item.dm_write_locked = not await dm_write_allowed(session, room, current_user)
         if item.peer_id is not None:
             peer = await session.get(User, item.peer_id)
-            item.peer_intake_id = peer.intake_id if peer is not None else None
+            if peer is not None:
+                item.peer_intake_id = peer.intake_id
+                item.peer_is_intake_navigator = is_intake_navigator(current_user, peer)
 
     node_row = await session.execute(
         select(TaskStreamNode.id, TaskStreamNode.task_id).where(

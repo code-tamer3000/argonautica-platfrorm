@@ -159,6 +159,7 @@ def _intake_out(intake: Intake, user_count: int) -> IntakeOut:
         graduation_popup_text=intake.graduation_popup_text,
         torch_stub_text=intake.torch_stub_text,
         torch_kb_intake_id=intake.torch_kb_intake_id,
+        torch_hidden=intake.torch_hidden,
     )
 
 
@@ -235,9 +236,7 @@ async def update_intake_torch(
     body: IntakeTorchRequest,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> IntakeOut:
-    """«Факел» потока (ARG-169): свой текст окна выпускника и заглушки клуба и поток,
-    чью базу знаний видят члены клуба этого потока. Не переданное поле не трогаем,
-    пустая строка/null сбрасывают на общее поведение."""
+    """Видимость Грота, тексты и мост к базе знаний для потока."""
     intake = await session.get(Intake, intake_id)
     if intake is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Набор не найден")
@@ -255,6 +254,8 @@ async def update_intake_torch(
             if await session.get(Intake, kb_id) is None:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "Набор не найден")
         intake.torch_kb_intake_id = kb_id
+    if "torch_hidden" in changes:
+        intake.torch_hidden = body.torch_hidden
     await session.flush()
     user_count = (
         await session.scalar(
@@ -1484,15 +1485,16 @@ async def set_survey_gift(
 async def torch_overview(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> TorchOverviewOut:
-    """Выпустившиеся участники и их тумблер + текущий текст заглушки.
-
-    Только выпустившиеся (`graduated_at` не NULL) — до выпуска пункт меню
-    вообще скрыт, включать тумблер раньше некому.
-    """
+    """Выпускники потоков с доступным Гротом и текущий текст заглушки."""
     users = (
         await session.execute(
             select(User)
-            .where(User.role != "admin", User.graduated_at.is_not(None))
+            .outerjoin(Intake, Intake.id == User.intake_id)
+            .where(
+                User.role != "admin",
+                User.graduated_at.is_not(None),
+                Intake.torch_hidden.is_not(True),
+            )
             .order_by(User.display_name)
         )
     ).scalars().all()
@@ -1529,10 +1531,11 @@ async def grant_torch(
     """Открыть клуб перечисленным выпускникам: тумблер + членство в общей комнате."""
     users = (
         await session.execute(
-            select(User).where(
+            select(User).outerjoin(Intake, Intake.id == User.intake_id).where(
                 User.id.in_(body.user_ids),
                 User.role != "admin",
                 User.graduated_at.is_not(None),
+                Intake.torch_hidden.is_not(True),
             )
         )
     ).scalars().all()

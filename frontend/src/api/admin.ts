@@ -128,6 +128,7 @@ export function useUpdateIntakeTorch() {
       graduation_popup_text: string | null
       torch_stub_text: string | null
       torch_kb_intake_id: number | null
+      torch_hidden: boolean
     }) => http.patch<IntakeOut>(`/api/admin/intakes/${id}/torch`, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: adminIntakesKey })
