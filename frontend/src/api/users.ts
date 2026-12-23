@@ -43,12 +43,15 @@ export function useUsersByUsername(): Map<string, number> {
  * `intakeId` имеет смысл только для admin (сессионный фильтр `adminCurrentIntakeId`
  * из AdminLayout) — участнику сервер его молча игнорирует.
  */
-export function useContacts(intakeId?: number | null, enabled = true) {
+export function useContacts(intakeId?: number | null, enabled = true, navigatorsOnly = false) {
+  const params = new URLSearchParams()
+  if (intakeId != null) params.set('intake_id', String(intakeId))
+  if (navigatorsOnly) params.set('navigators_only', 'true')
   return useQuery({
-    queryKey: [...usersKey, 'contacts', intakeId ?? null] as const,
+    queryKey: [...usersKey, 'contacts', intakeId ?? null, navigatorsOnly] as const,
     queryFn: () =>
       http.get<PublicUserOut[]>(
-        intakeId != null ? `/api/users/contacts?intake_id=${intakeId}` : '/api/users/contacts',
+        params.size ? `/api/users/contacts?${params}` : '/api/users/contacts',
       ),
     staleTime: 60_000,
     enabled,

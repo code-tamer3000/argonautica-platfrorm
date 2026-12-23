@@ -112,6 +112,15 @@ def can_message_admin(rank: int, ranks: dict[int, int]) -> bool:
     return top > 0 and rank >= top - 1
 
 
+def is_intake_navigator(viewer: User, candidate: User) -> bool:
+    return (
+        viewer.intake_id is not None
+        and viewer.intake_id == candidate.intake_id
+        and candidate.role == "admin"
+        and candidate.is_navigator
+    )
+
+
 def contact_visible(viewer: User, candidate: User, ranks: dict[int, int]) -> bool:
     """Виден ли candidate в контакт-листе viewer (GET /api/users/contacts,
     POST /api/rooms peer-check) — единое ранговое правило (см. модуль). Только

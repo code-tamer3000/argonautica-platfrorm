@@ -15,7 +15,7 @@ from app.core.redis import redis_client
 from app.core.security import ACCESS_TOKEN_TYPE, decode_token
 from app.db.session import SessionLocal
 from app.models.user import User
-from app.services.rooms import assert_room_access, load_room
+from app.services.rooms import assert_can_write, assert_room_access, load_room
 from app.services.visibility import is_cheap_tariff
 from app.ws import schemas
 from app.ws.manager import Conn, manager
@@ -97,15 +97,15 @@ async def _handle(conn: Conn, data: Any) -> None:
         elif mtype == "unsubscribe":
             manager.unsubscribe(conn, room_id)
             await conn.send_json(schemas.unsubscribed_event(room_id))
-        elif (
-            room_id in conn.subscribed
-            and not conn.user.is_observer
-            and conn.user.graduated_at is None
-        ):
-            # typing — только в подписанную комнату; наблюдателю чат недоступен целиком
-            # (он и подписаться не сможет — assert_room_access его отбивает), барьер на
-            # всякий случай. Выпускник читает, но не пишет — «печатает…» от него тоже
-            # не показываем.
+        elif room_id in conn.subscribed and not conn.user.is_observer:
+            if conn.user.graduated_at is not None:
+                async with SessionLocal() as session:
+                    try:
+                        room = await load_room(session, room_id)
+                        await assert_room_access(session, room, conn.user)
+                        await assert_can_write(session, room, conn.user)
+                    except HTTPException:
+                        return
             await publish_room_event(
                 room_id, schemas.typing_event(room_id, conn.user.id)
             )

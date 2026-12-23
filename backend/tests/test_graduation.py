@@ -5,10 +5,10 @@
 assigned/returned на момент выпуска), Рубка целиком «только чтение» — история
 читается, писать нельзя. См. docs/SURVEY.md, docs/TASKS.md, app/services/graduation.py.
 """
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -523,6 +523,86 @@ async def test_admin_survey_mandatory_total_null_before_submit(
 
 
 # --- Рубка -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("existing_grotto_chat", [False, True])
+async def test_graduate_can_write_to_intake_navigator_with_hidden_grotto(
+    client: AsyncClient,
+    make_user: MakeUser,
+    session: AsyncSession,
+    existing_grotto_chat: bool,
+) -> None:
+    intake_start = date(2026, 11, 18)
+    navigator = await make_user(role="admin", intake_starts_on=intake_start)
+    other_admin = await make_user(role="admin", intake_starts_on=intake_start)
+    other_navigator = await make_user(role="admin")
+    graduate = await make_user(
+        intake_starts_on=intake_start,
+        graduated_at=datetime.now(UTC),
+        torch_unlocked=existing_grotto_chat,
+    )
+    navigator.is_navigator = True
+    other_navigator.is_navigator = True
+    await session.commit()
+    navigator_h = await _headers(client, navigator)
+    graduate_h = await _headers(client, graduate)
+
+    async def open_dm(
+        headers: dict[str, str], peer_id: int, *, torch: bool = False,
+    ) -> Response:
+        return await client.post(
+            "/api/rooms",
+            headers=headers,
+            json={"type": "dm", "peer_id": peer_id, "torch": torch},
+        )
+
+    async def send(room_id: int, headers: dict[str, str]) -> Response:
+        return await client.post(
+            f"/api/rooms/{room_id}/messages", headers=headers, json={"content": "Сообщение"},
+        )
+
+    old_room_id = None
+    if existing_grotto_chat:
+        old_room = await open_dm(navigator_h, graduate.id, torch=True)
+        assert old_room.status_code == 201, old_room.text
+        old_room_id = old_room.json()["id"]
+        assert (await send(old_room_id, navigator_h)).status_code == 201
+
+    patch = await client.patch(
+        f"/api/admin/intakes/{graduate.intake_id}/torch",
+        headers=navigator_h,
+        json={"torch_hidden": True},
+    )
+    assert patch.status_code == 200, patch.text
+    assert (await client.get("/api/torch/stub", headers=graduate_h)).status_code == 403
+
+    contacts = await client.get("/api/users/contacts?navigators_only=true", headers=graduate_h)
+    assert contacts.status_code == 200, contacts.text
+    assert [item["id"] for item in contacts.json()] == [navigator.id]
+
+    dm = await open_dm(graduate_h, navigator.id)
+    assert dm.status_code == (200 if existing_grotto_chat else 201), dm.text
+    room_id = dm.json()["id"]
+    if existing_grotto_chat:
+        assert room_id == old_room_id
+        feed = await client.get(f"/api/rooms/{room_id}/messages", headers=graduate_h)
+        assert len(feed.json()) == 1
+    room = await client.get(f"/api/rooms/{room_id}", headers=graduate_h)
+    rooms = await client.get("/api/rooms", headers=graduate_h)
+    assert room.json()["peer_is_intake_navigator"] is True
+    assert next(r for r in rooms.json() if r["id"] == room_id)["peer_is_intake_navigator"] is True
+    assert (await send(room_id, graduate_h)).status_code == 201
+
+    for peer in (other_admin, other_navigator):
+        other_h = await _headers(client, peer)
+        other_dm = await open_dm(
+            other_h, graduate.id, torch=existing_grotto_chat and peer.id == other_admin.id,
+        )
+        assert other_dm.status_code == 201, other_dm.text
+        other_room_id = other_dm.json()["id"]
+        assert (await send(other_room_id, other_h)).status_code == 201
+        assert (await send(other_room_id, graduate_h)).status_code == 403
+        assert (await open_dm(graduate_h, peer.id)).status_code == 403
 
 
 @pytest.mark.parametrize("room_type", ["dm", "group"])

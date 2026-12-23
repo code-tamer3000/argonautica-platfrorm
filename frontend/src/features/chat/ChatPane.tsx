@@ -30,7 +30,7 @@ import { StreamRoomWidget } from '../tasks/stream/StreamRoomWidget'
 import { PinsDrawer } from './PinsDrawer'
 import { TypingIndicator } from './TypingIndicator'
 import { UserProfileModal } from './UserProfileModal'
-import { roomAvatarUrl, roomTitle } from './util'
+import { isReadOnlyAfterGraduation, roomAvatarUrl, roomTitle } from './util'
 import styles from './chat.module.css'
 
 const subLabel = (type: string, isPersonal = false, isNews = false): string =>
@@ -57,6 +57,7 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
     error: fetchedRoomError,
   } = useRoom(roomId, !roomsLoading && !listedRoom)
   const room = listedRoom ?? fetchedRoom
+  const readOnlyAfterGraduation = isReadOnlyAfterGraduation(room, user)
   const roomOfflineFailure = useIsOfflineFailure(fetchedRoomError)
   const users = useUsersMap()
   const dmPeers = useUiStore((s) => s.dmPeers)
@@ -166,7 +167,7 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
   const msgMenu = useMessageMenu({
     roomId,
     canPin: !!canPin,
-    torchScope: !!room?.torch_scope,
+    readOnlyAfterGraduation,
     isNews: !!room?.is_news,
     onQuote: handleQuote,
     onOpenThread: (msg) => setThreadRootId(msg.id),
@@ -355,11 +356,6 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
   const isJournalTargetRoom = structure?.chat_room_id
     ? room.id === structure.chat_room_id && !isAdmin
     : isOwnPersonal
-  // Выпускник: вся Рубка — только чтение (бэкенд закрывает те же пути 403),
-  // КРОМЕ раздела «Факел» (ARG-54) целиком — и его singleton-чата, и dm/групп,
-  // созданных внутри раздела (torch_scope) — там выпуск это условие входа, а не
-  // причина закрыть композер (см. assert_can_write, app/services/rooms.py).
-  const isGraduated = !!user?.graduated_at && !room.torch_scope
   // Окно набора закрыто (ARG-96): дневник — архив только для чтения, форму
   // отправки прячем (бэкенд 403-ит тот же путь). Запрос — для своей целевой комнаты.
   const { data: myDyn } = useMyDynamics({ enabled: isJournalTargetRoom })
@@ -526,7 +522,7 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
         highlightedMsgId={highlightedMsgId}
         expandedThreadId={threadRootId}
         canPin={canPin}
-        torchScope={!!room.torch_scope}
+        readOnlyAfterGraduation={readOnlyAfterGraduation}
         isNews={!!room.is_news}
         // Каналы-дневники («Дневник» / «Личный дневник») рендерят текст как markdown —
         // там ведут ежедневные записи с оформлением. Новостной канал (тоже channel) и
@@ -540,34 +536,34 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
         onAtBottomChange={onAtBottomChange}
         onScrolledUpChange={onScrolledUpChange}
         onSwipeReply={handleSwipeReply}
-        swipeEnabled={!isGraduated}
+        swipeEnabled={!readOnlyAfterGraduation}
       />
       <TypingIndicator roomId={roomId} users={users} />
       {/* Виджет отписки. В ОБЩЕМ чате отписок (не свой дневник) он прячется, пока
           человек читает историю выше: там же идёт обычная переписка, и постоянная
           панель на пол-экрана мешала бы читать и отвечать. В своём личном дневнике
           не прячем — без него там композер и не откроется (выбор режима). */}
-      {isJournalTargetRoom && !isGraduated && !isWindowClosed &&
+      {isJournalTargetRoom && !readOnlyAfterGraduation && !isWindowClosed &&
         !(!isOwnPersonal && listScrolledUp) && (
         <DailyJournalForm roomId={roomId} />
       )}
       {/* Вопрос-виджет комнаты (ARG-171): только там, где вообще можно писать, и не
           поверх открытого треда/правки; в ленте, прокрученной вверх, прячем, как
           виджет отписки. */}
-      {room.prompt_text && !isGraduated && !room.dm_write_locked &&
+      {room.prompt_text && !readOnlyAfterGraduation && !room.dm_write_locked &&
         (!room.is_readonly || user?.role === 'admin') &&
         threadRootId == null && pendingEdit?.roomId !== roomId && !listScrolledUp && (
         <RoomPrompt roomId={roomId} prompt={room.prompt_text} />
       )}
       {/* Экспедиция пройдена: вместо любого ввода — плашка. История комнаты
           (личные чаты, дневник, каналы) остаётся доступной на чтение. */}
-      {isGraduated && <GraduatedNotice />}
+      {readOnlyAfterGraduation && <GraduatedNotice />}
       {/* Окно набора закрыто (ARG-96): дневник — архив, статистика заморожена
           (см. ProfileScreen), новых записей быть не может. Применимо только к
           личному дневнику — если задание ведётся в общую группу, окно закрыто
           лично у ЭТОГО участника, но группа как чат должна остаться живой для
           остальных: композер там не гасим целиком, прячем только виджет выше. */}
-      {!isGraduated && isOwnPersonal && isWindowClosed && (
+      {!readOnlyAfterGraduation && isOwnPersonal && isWindowClosed && (
         <GraduatedNotice text="Окно набора закрыто — дневник в архиве" />
       )}
       {/* Верхнеуровневый ввод: в чужом личном канале нельзя писать вообще;
@@ -580,7 +576,7 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
           (см. isJournalTargetRoom). НО когда открыт тред — композер показываем
           всегда (в режиме ответа): ответить в тред можно везде, даже там, где
           верхний уровень запрещён (комментарии). */}
-      {!isGraduated && !(isOwnPersonal && isWindowClosed) && !room.dm_write_locked &&
+      {!readOnlyAfterGraduation && !(isOwnPersonal && isWindowClosed) && !room.dm_write_locked &&
         (!room.is_readonly || user?.role === 'admin') && (threadRootId != null ||
         pendingEdit?.roomId === roomId ||
         ((!room.is_personal || room.created_by === user?.id) &&
@@ -637,7 +633,8 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
             setShowProfile(false)
             onOpenRoom?.(id)
           }}
-          torch={room.torch_scope}
+          allowWrite={!readOnlyAfterGraduation}
+          torch={room.torch_scope && !room.peer_is_intake_navigator}
         />
       )}
       {forwardingMsg && (

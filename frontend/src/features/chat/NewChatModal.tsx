@@ -24,9 +24,11 @@ export function NewChatModal({ onClose, onOpenDm, torch = false }: Props) {
   // Админ листает контакты выбранного потока (сессионный фильтр AdminLayout, не
   // новое ограничение) — участнику сервер параметр молча игнорирует (ARG-110).
   const adminCurrentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
+  const navigatorsOnly = !torch && me?.role !== 'admin' && !!me?.graduated_at
   const { data: regularContacts, isLoading: regularLoading } = useContacts(
     me?.role === 'admin' ? adminCurrentIntakeId : undefined,
     !torch,
+    navigatorsOnly,
   )
   const { data: torchContacts, isLoading: torchLoading } = useTorchContacts(torch)
   const users = torch ? torchContacts : regularContacts
@@ -64,10 +66,10 @@ export function NewChatModal({ onClose, onOpenDm, torch = false }: Props) {
   }
 
   return (
-    <Modal title="Новый чат" onClose={onClose}>
+    <Modal title={navigatorsOnly ? 'Написать навигатору' : 'Новый чат'} onClose={onClose}>
       <input
         className={styles.search}
-        placeholder="Поиск участника"
+        placeholder={navigatorsOnly ? 'Поиск навигатора' : 'Поиск участника'}
         value={q}
         onChange={(e) => setQ(e.target.value)}
         autoFocus
@@ -80,7 +82,7 @@ export function NewChatModal({ onClose, onOpenDm, torch = false }: Props) {
         )}
         {users && filtered.length === 0 && (
           <div className="muted" style={{ padding: 16, fontSize: 14 }}>
-            Никого не найдено
+            {navigatorsOnly && !users.length ? 'В этом потоке нет навигатора' : 'Никого не найдено'}
           </div>
         )}
         {groups.map((group) => (

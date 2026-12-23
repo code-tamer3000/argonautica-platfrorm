@@ -26,6 +26,7 @@ from app.services.visibility import (
     CHEAP_TARIFF_NAME,
     cohort_plan_ranks,
     contact_visible,
+    is_intake_navigator,
     user_rank,
 )
 
@@ -70,6 +71,7 @@ async def list_contacts(
     current_user: Annotated[User, Depends(get_current_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
     intake_id: Annotated[int | None, Query()] = None,
+    navigators_only: Annotated[bool, Query()] = False,
 ) -> list[PublicUserOut]:
     """Ростер кандидатов для «начать чат»/группу (ARG-110) — каскадная видимость
     по рангу тарифа внутри потока, не плоский список всей платформы.
@@ -104,6 +106,9 @@ async def list_contacts(
         candidates = [
             u for u in candidates_all if contact_visible(current_user, u, ranks)
         ]
+
+    if navigators_only:
+        candidates = [u for u in candidates if is_intake_navigator(current_user, u)]
 
     # Админы — отдельным хвостовым блоком (роль, не ранг тарифа), иначе безтарифный
     # админ и безтарифный участник (оба ранга 0) перемешались бы по алфавиту.

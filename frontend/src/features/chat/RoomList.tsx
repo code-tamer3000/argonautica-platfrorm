@@ -15,7 +15,7 @@ import { useAuth } from '../auth/AuthContext'
 import styles from './chat.module.css'
 import { NewChatModal } from './NewChatModal'
 import { NewGroupModal } from './NewGroupModal'
-import { groupDiariesByPlan, roomAvatarUrl, roomSubLabel, roomTitle } from './util'
+import { groupDiariesByPlan, isGrottoRoom, roomAvatarUrl, roomSubLabel, roomTitle } from './util'
 
 // 'torch' — раздел «Факел» (ARG-54, часть 2): своя dm/группа-лента, не таб
 // внутри Рубки (см. ChatLayout.basePathFor, routes.tsx). Здесь используется
@@ -117,23 +117,10 @@ export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
     const pinned: RoomOut[] = []
     if (mine) pinned.push(mine)
 
-    // Раздел «Факел» (torch_scope) и Рубка показывают dm/группы взаимоисключающе:
-    // Рубка — только СВОИ (не относящиеся к Факелу), Факел — только его.
-    //
-    // Исключение (ARG-158): пока тумблер `torch_unlocked` ещё не включён (и мы
-    // не admin), раздел «Факел» самому пользователю недоступен — withTorchGate
-    // на маршруте `/torch*` показывает заглушку вместо ленты. Значит torch_scope
-    // DM, созданный кнопкой «Подать заявку» ДО тумблера, нигде не появится в
-    // списке — виден только сразу после клика по прямой ссылке `/chats/{id}`, а
-    // после перезахода теряется из вида (хотя писать в него по-прежнему можно).
-    // Показываем такие комнаты в Рубке, пока раздел «Факел» самому пользователю
-    // не открыт — после включения тумблера тот же чат обнаружится в «Факеле» и
-    // пропадёт из Рубки, обычная логика ниже строго исключающая.
-    const torchLocked = !isAdmin && !me?.torch_unlocked
-    const inTorchTab = (r: RoomOut) =>
-      !!r.torch_scope && (tab === 'torch' || (tab === 'chats' && torchLocked))
-    let dms = filtered.filter((r) => r.type === 'dm' && (tab === 'torch' ? inTorchTab(r) : !r.torch_scope || inTorchTab(r)))
-    let groups = filtered.filter((r) => r.type === 'group' && (tab === 'torch' ? inTorchTab(r) : !r.torch_scope || inTorchTab(r)))
+    // История закрытого Грота и личка выпускника с навигатором доступны в Рубке.
+    const matchesTab = (r: RoomOut) => isGrottoRoom(r, me) === (tab === 'torch')
+    let dms = filtered.filter((r) => r.type === 'dm' && matchesTab(r))
+    let groups = filtered.filter((r) => r.type === 'group' && matchesTab(r))
     // Закреплённые комнаты (`pin_order`, ARG-172) — выше остальных своей секции, по
     // возрастанию; sort стабилен, остальные сохраняют серверный порядок (по активности).
     const byPin = (a: RoomOut, b: RoomOut) => (a.pin_order ?? 1e9) - (b.pin_order ?? 1e9)
@@ -162,7 +149,7 @@ export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
       diaryGroups: groupDiariesByPlan(otherPersonal, plans, isAdmin),
       otherChannels: otherRegular,
     }
-  }, [rooms, q, dmPeers, users, me?.id, me?.intake_id, isAdmin, roomIntakeId, currentIntakeId, adminUsers, plans, tab])
+  }, [rooms, q, dmPeers, users, me, isAdmin, roomIntakeId, currentIntakeId, adminUsers, plans, tab])
 
   const chatsEmpty = dms.length === 0 && groups.length === 0
   const channelsEmpty =
@@ -211,16 +198,13 @@ export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
       )}
 
       <div className={styles.listHead}>
-        {/* Выпускнику в Рубке новые чаты/группы не заводим: писать в них он всё
-            равно не сможет (Рубка у него только на чтение) — в «Факеле» же это
-            и есть смысл раздела, поэтому там кнопки всегда доступны (право уже
-            проверено выше — на этот таб попадают только допущенные). */}
-        {((tab === 'chats' && !me?.graduated_at) || tab === 'torch') && (
+        {(tab === 'chats' || tab === 'torch') && (
           <div className={styles.headActions}>
             <button className={styles.headBtn} onClick={() => setModal('chat')}>
-              <IconPlus size={16} /> Новый чат
+              <IconPlus size={16} />
+              {tab === 'chats' && me?.graduated_at && !isAdmin ? 'Написать навигатору' : 'Новый чат'}
             </button>
-            {(tab === 'torch' || me?.can_create_groups) && (
+            {(tab === 'torch' || (!me?.graduated_at && me?.can_create_groups)) && (
               <button className={styles.headBtn} onClick={() => setModal('group')}>
                 <IconUsers size={16} /> Группа
               </button>

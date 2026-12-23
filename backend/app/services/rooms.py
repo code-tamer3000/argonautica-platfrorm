@@ -21,6 +21,8 @@ from app.services.visibility import (
     diary_visible,
     intake_visible,
     is_cheap_tariff,
+    is_intake_navigator,
+    is_torch_hidden,
     plan_visible,
     user_rank,
 )
@@ -242,21 +244,13 @@ async def assert_can_write(
     чтение комнату не проходит, см. assert_room_access) — оставлено как явный
     защитный барьер на пишущих путях (отправка/правка/удаление/закреп/typing).
 
-    Выпускник (`graduated_at`) тем же барьером теряет запись во ВСЕЙ Рубке —
-    личные чаты, дневник, каналы: история остаётся, новых сообщений нет
-    (см. app/services/graduation.py).
+    Выпускник сохраняет запись в личке с навигатором своего потока и в Гроте,
+    если Грот доступен его потоку. Остальная история доступна для чтения.
 
     Односторонний dm с админом (ARG-110, часть B) — та же 403-граница, не только
     фронтовая маскировка композера (см. dm_write_allowed).
 
-    Раздел «Факел» (`room.torch_scope`, ARG-54) — единственное исключение из
-    «выпускник не пишет»: выпуск (`graduated_at`) — это как раз условие входа
-    в клуб, а не причина его закрыть. Исключение шире одной singleton-комнаты
-    (`is_torch`) — оно же покрывает dm/группы, созданные внутри самого раздела
-    (`torch_scope`, не self-service вне него). Членство (кто именно попал внутрь)
-    гейтится отдельно через `room_members`/`torch_unlocked`, не здесь.
-
-    Второе, более узкое исключение — реакции (`reaction=True`) в новостном канале
+    Отдельное исключение — реакции (`reaction=True`) в новостном канале
     (`room.is_news`): выпускник по-прежнему не может постить/отвечать/редактировать,
     но ставить/снимать реакцию на пост админа может — это не новый контент, только
     отклик на уже видимый. Вызывающая сторона обязана передавать `reaction=True`
@@ -267,8 +261,12 @@ async def assert_can_write(
             status.HTTP_403_FORBIDDEN,
             "Observer mode: this section is read-only for you",
         )
-    if not room.torch_scope and not (reaction and room.is_news):
-        assert_not_graduated(user)
+    if user.graduated_at is not None and not (reaction and room.is_news):
+        torch_available = room.torch_scope and not await is_torch_hidden(session, user)
+        if not torch_available:
+            peer = await _dm_peer(session, room, user) if room.type == "dm" else None
+            if peer is None or not is_intake_navigator(user, peer):
+                assert_not_graduated(user)
     if not await dm_write_allowed(session, room, user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -396,6 +394,11 @@ async def get_or_create_dm(
     if peer is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Peer user not found")
     await assert_peer_visible(session, current, peer, torch=torch)
+    graduate_navigator_dm = current.graduated_at is not None and is_intake_navigator(
+        current, peer,
+    )
+    if not torch and current.role != "admin" and not graduate_navigator_dm:
+        assert_not_graduated(current)
 
     dm_key = dm_key_for(current.id, peer_id)
     existing = (
@@ -423,6 +426,8 @@ async def get_or_create_dm(
         if torch and not existing.torch_scope:
             existing.torch_scope = True
             existing.intake_id = None
+        elif graduate_navigator_dm and not existing.torch_scope:
+            existing.intake_id = current.intake_id
         await session.flush()
         return existing, False
 

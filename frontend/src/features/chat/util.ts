@@ -34,6 +34,24 @@ export const roomSubLabel = (room: RoomOut): string =>
     room.is_personal ? 'Личный дневник' :
       room.type === 'channel' ? 'Дневник' : room.type === 'group' ? 'Группа' : 'Личный чат'
 
+export function isReadOnlyAfterGraduation(
+  room: RoomOut | undefined,
+  user: UserOut | null | undefined,
+): boolean {
+  return !!user?.graduated_at &&
+    !room?.peer_is_intake_navigator &&
+    !(room?.torch_scope && !user.intake_torch_hidden)
+}
+
+export function isGrottoRoom(
+  room: RoomOut,
+  user: UserOut | null | undefined,
+): boolean {
+  return room.torch_scope &&
+    (user?.role === 'admin' || (!!user?.torch_unlocked && !user.intake_torch_hidden)) &&
+    !(user?.graduated_at && room.peer_is_intake_navigator)
+}
+
 /**
  * Может ли user отправить ВЕРХНЕУРОВНЕВОЕ сообщение в room — клиентское зеркало
  * серверного `assert_can_post` (backend/app/api/messages.py), используется только
@@ -42,7 +60,7 @@ export const roomSubLabel = (room: RoomOut): string =>
  */
 export function canPostTopLevel(room: RoomOut, user: UserOut | null | undefined): boolean {
   if (!user) return false
-  if (user.graduated_at && !room.torch_scope) return false
+  if (isReadOnlyAfterGraduation(room, user)) return false
   if (room.dm_write_locked) return false
   if (room.is_personal && room.created_by !== user.id) return false
   if (room.is_news && user.role !== 'admin') return false

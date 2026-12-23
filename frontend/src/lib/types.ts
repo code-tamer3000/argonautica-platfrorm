@@ -197,6 +197,7 @@ export interface RoomOut {
   is_readonly: boolean
   created_by: number
   peer_id?: number
+  peer_is_intake_navigator?: boolean
   // Комната подгруппы потока: над композером висит голосование за общую фразу.
   stream_node_id?: number | null
   stream_task_id?: number | null

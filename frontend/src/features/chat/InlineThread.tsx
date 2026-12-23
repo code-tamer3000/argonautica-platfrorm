@@ -19,8 +19,7 @@ interface Props {
   roomId: number
   rootId: number
   canPin?: boolean
-  // См. useMessageMenu.Options.torchScope.
-  torchScope?: boolean
+  readOnlyAfterGraduation: boolean
   // См. useMessageMenu.Options.isNews.
   isNews?: boolean
   // Канал-дневник → текст ответов рендерится как markdown (см. MessageItem).
@@ -40,7 +39,7 @@ interface Props {
  * см. docs/MESSAGES.md); открытый тред обновляется по инвалидации thread-query.
  */
 export function InlineThread({
-  roomId, rootId, canPin, torchScope, isNews, markdown, onForward, onQuote, onQuoteJump,
+  roomId, rootId, canPin, readOnlyAfterGraduation, isNews, markdown, onForward, onQuote, onQuoteJump,
 }: Props) {
   const { data, isLoading } = useThread(roomId, rootId)
   const [expandedAll, setExpandedAll] = useState(false)
@@ -56,7 +55,7 @@ export function InlineThread({
   const msgMenu = useMessageMenu({
     roomId,
     canPin: !!canPin,
-    torchScope: !!torchScope,
+    readOnlyAfterGraduation,
     isNews: !!isNews,
     onQuote,
     onEdit: (m) => setPendingEdit({ roomId, message: m }),
@@ -141,7 +140,7 @@ export function InlineThread({
             onQuote={onQuote}
             onQuoteJump={onQuoteJump}
             onOpenMenu={msgMenu.openMenu}
-            torchScope={torchScope}
+            readOnlyAfterGraduation={readOnlyAfterGraduation}
             isNews={isNews}
           />
         ))}

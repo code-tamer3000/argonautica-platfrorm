@@ -15,13 +15,7 @@ import type { MenuItem } from './MessageActionsMenu'
 interface Options {
   roomId: number
   canPin: boolean
-  // Раздел «Факел» (ARG-54/ARG-158) — единственное исключение из «выпускник
-  // только читает», см. assert_can_write на бэкенде: torch_scope-комната
-  // пишется независимо от graduated_at. Без этого флага чат с админом Факела,
-  // открытый до тумблера (`torch_scope=true` DM), вёл бы себя как read-only
-  // Рубка — можно отправить сообщение (см. ChatPane.isGraduated), но нельзя
-  // ответить/закрепить/переслать/поставить реакцию через это меню.
-  torchScope: boolean
+  readOnlyAfterGraduation: boolean
   // Новостной канал (room.is_news) — второе, более узкое исключение из «выпускник
   // только читает»: разрешает ТОЛЬКО пункт «реакция», см. canReact ниже и
   // assert_can_write(..., reaction=True) на бэкенде.
@@ -41,7 +35,7 @@ interface Options {
 // Общая логика контекстного меню сообщения для ленты и треда. Видимость пунктов
 // зеркалит правила бэкенда: править — только автор текста; удалять — автор или admin.
 export function useMessageMenu({
-  roomId, canPin, torchScope, isNews, onQuote, onOpenThread, onEdit, onForward,
+  roomId, canPin, readOnlyAfterGraduation, isNews, onQuote, onOpenThread, onEdit, onForward,
 }: Options) {
   const { user } = useAuth()
   const navigate = useNavigate()
@@ -53,20 +47,15 @@ export function useMessageMenu({
   // Смена комнаты закрывает открытое меню (его якорь уже неактуален).
   useEffect(() => { setMenu(null) }, [roomId])
 
-  // Выпускник (graduated_at) в Рубке только читает: из меню остаётся копирование,
-  // всё пишущее (ответ/цитата/правка/закреп/репост/удаление) убрано — бэкенд их
-  // и так отбивает 403 (см. services/graduation.py). torch_scope — исключение
-  // (см. Options.torchScope выше).
-  const isGraduated = !!user?.graduated_at && !torchScope
   // Реакция — единственный пункт, который выпускник сохраняет в новостном канале.
-  const canReact = !isGraduated || isNews
+  const canReact = !readOnlyAfterGraduation || isNews
 
   function buildItems(msg: MessageOut): MenuItem[] {
     const items: MenuItem[] = []
-    if (onQuote && !isGraduated) {
+    if (onQuote && !readOnlyAfterGraduation) {
       items.push({ key: 'quote', label: 'Ответить', icon: <IconReply size={18} />, onClick: () => onQuote(msg) })
     }
-    if (onOpenThread && !isGraduated) {
+    if (onOpenThread && !readOnlyAfterGraduation) {
       items.push({ key: 'thread', label: 'Ответить в тред', icon: <IconThread size={18} />, onClick: () => onOpenThread(msg) })
     }
     if (msg.content) {
@@ -80,7 +69,7 @@ export function useMessageMenu({
     // скрыт целиком для сообщений со стикером.
     if (
       user?.id === msg.sender_id &&
-      !isGraduated &&
+      !readOnlyAfterGraduation &&
       msg.sticker_id == null &&
       (msg.content != null || (msg.attachments?.length ?? msg.attachment_ids.length) > 0)
     ) {
@@ -96,16 +85,16 @@ export function useMessageMenu({
         onClick: () => reaction.mutate(msg),
       })
     }
-    if (canPin && !isGraduated) {
+    if (canPin && !readOnlyAfterGraduation) {
       items.push({ key: 'pin', label: 'Закрепить', icon: <IconPin size={18} />, onClick: () => pin.mutate(msg.id) })
     }
-    if (onForward && !isGraduated) {
+    if (onForward && !readOnlyAfterGraduation) {
       items.push({ key: 'forward', label: 'Переслать', icon: <IconForward size={18} />, onClick: () => onForward(msg) })
     }
     // Автор сообщения → его карточка в «Аргонавтах». На своих сообщениях пункт
     // не показываем — открывать профиль самого себя из меню сообщения не нужно,
     // даже когда своя плитка есть в общем ростере (см. ArgonautsScreen.tsx).
-    // Чтение, а не запись: выпускнику (isGraduated) доступно. Держателю самого
+    // Чтение, а не запись: выпускнику (readOnlyAfterGraduation) доступно. Держателю самого
     // дешёвого тарифа раздел закрыт целиком (rosterAccess) — пункт вёл бы в
     // редирект на главную, поэтому не показываем.
     if (user?.id !== msg.sender_id && !user?.is_cheap_tariff) {
@@ -116,7 +105,7 @@ export function useMessageMenu({
         onClick: () => navigate(`/argonauts/${msg.sender_id}`),
       })
     }
-    if (!isGraduated && (user?.id === msg.sender_id || user?.role === 'admin')) {
+    if (!readOnlyAfterGraduation && (user?.id === msg.sender_id || user?.role === 'admin')) {
       items.push({
         key: 'delete',
         label: 'Удалить',
