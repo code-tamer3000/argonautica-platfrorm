@@ -116,6 +116,7 @@ class UserOut(BaseModel):
     intake_welcome_message: str | None = None
     # Свой текст окна выпускника у потока (ARG-169); NULL — общий текст на клиенте.
     intake_graduation_popup_text: str | None = None
+    intake_torch_hidden: bool = False
     # Мост БЗ (ARG-169): поток, чью базу знаний член клуба видит вдобавок к своей, —
     # id и дата старта (подпись переключателя «мой поток / поток <дата>» в КБ).
     # NULL — тумблер выключен или моста нет.

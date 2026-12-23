@@ -24,7 +24,7 @@ export function GraduationPopup() {
   // Свой текст потока (ARG-169, напр. вернувшиеся участники первого потока) заменяет
   // общее поздравление целиком; кнопка в «Факел» остаётся.
   const customText = user?.intake_graduation_popup_text?.trim() || null
-  if (!user || !user.graduated_at || dismissed || closed) return null
+  if (!user || !user.graduated_at || user.intake_torch_hidden || dismissed || closed) return null
 
   async function handleClose() {
     setClosed(true)

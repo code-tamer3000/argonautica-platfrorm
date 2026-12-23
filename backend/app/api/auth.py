@@ -147,6 +147,7 @@ async def _me_out(session: AsyncSession, user: User) -> UserOut:
                     Intake.starts_on,
                     Intake.welcome_message,
                     Intake.graduation_popup_text,
+                    Intake.torch_hidden,
                     Intake.torch_kb_intake_id,
                 ).where(Intake.id == user.intake_id)
             )
@@ -156,8 +157,10 @@ async def _me_out(session: AsyncSession, user: User) -> UserOut:
                 out.intake_starts_on,
                 out.intake_welcome_message,
                 out.intake_graduation_popup_text,
+                torch_hidden,
                 bridge_id,
             ) = intake
+            out.intake_torch_hidden = torch_hidden and user.role != "admin"
             if bridge_id is not None and user.torch_unlocked:
                 out.kb_bridge_intake_id = bridge_id
                 out.kb_bridge_starts_on = await session.scalar(

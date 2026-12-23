@@ -1,7 +1,7 @@
 """Набор: когорта участников с общей датой старта 28-дневного окна Динамики."""
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Text, func
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Text, false, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -31,6 +31,7 @@ class Intake(Base):
     # потока (`torch_unlocked`) вдобавок к своей — NULL = только своя.
     graduation_popup_text: Mapped[str | None] = mapped_column(Text)
     torch_stub_text: Mapped[str | None] = mapped_column(Text)
+    torch_hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     torch_kb_intake_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("intakes.id", ondelete="SET NULL")
     )
