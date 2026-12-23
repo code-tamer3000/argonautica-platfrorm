@@ -30,13 +30,16 @@ from app.services.media import presign_asset_urls
 from app.services.rooms import get_or_create_dm
 from app.services.torch import get_or_create_torch_settings
 from app.services.users import avatar_url
+from app.services.visibility import is_torch_hidden
 
 router = APIRouter(prefix="/api/torch", tags=["torch"])
 
 
-def _require_torch_access(user: User) -> None:
+async def _require_torch_access(session: AsyncSession, user: User) -> None:
     """Та же видимость, что у пункта меню/раздела «Факел» целиком."""
-    if user.role != "admin" and user.graduated_at is None:
+    if user.role != "admin" and (
+        user.graduated_at is None or await is_torch_hidden(session, user)
+    ):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not available")
 
 
@@ -46,7 +49,7 @@ async def get_torch_stub(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> TorchStubOut:
     """Текст заглушки для закрытого клуба — та же видимость, что у пункта меню."""
-    _require_torch_access(current_user)
+    await _require_torch_access(session, current_user)
     settings = await get_or_create_torch_settings(session)
     # Свой текст потока (ARG-169) перекрывает общий.
     intake_text = (
@@ -72,7 +75,7 @@ async def apply_to_torch(
     (та требует уже открытого тумблера) — именно для того, чтобы дать написать
     ДО тумблера, это весь смысл кнопки. `torch_scope=true` обязателен: обычный
     DM был бы недоступен для записи выпускнику (см. assert_can_write)."""
-    _require_torch_access(current_user)
+    await _require_torch_access(session, current_user)
     settings = await get_or_create_torch_settings(session)
     if settings.admin_user_id is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Torch admin not configured")
@@ -97,7 +100,7 @@ async def list_torch_contacts(
     или админ) — не обязательно уже открытому тумблером: смотреть, с кем можно
     будет говорить, когда откроют, не запрещено.
     """
-    _require_torch_access(current_user)
+    await _require_torch_access(session, current_user)
     candidates = list((
         await session.execute(
             select(User).where(

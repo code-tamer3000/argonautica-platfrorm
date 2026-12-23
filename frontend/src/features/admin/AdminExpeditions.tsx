@@ -86,6 +86,7 @@ export function AdminExpeditions() {
   const [torchPopup, setTorchPopup] = useState('')
   const [torchStub, setTorchStub] = useState('')
   const [torchKbIntake, setTorchKbIntake] = useState('')
+  const [torchHidden, setTorchHidden] = useState(false)
 
   function handleSaveTorch() {
     if (!torchIntake) return
@@ -95,6 +96,7 @@ export function AdminExpeditions() {
         graduation_popup_text: torchPopup.trim() || null,
         torch_stub_text: torchStub.trim() || null,
         torch_kb_intake_id: torchKbIntake ? Number(torchKbIntake) : null,
+        torch_hidden: torchHidden,
       },
       {
         onSuccess: () => {
@@ -221,6 +223,7 @@ export function AdminExpeditions() {
                   setTorchPopup(intake.graduation_popup_text ?? '')
                   setTorchStub(intake.torch_stub_text ?? '')
                   setTorchKbIntake(intake.torch_kb_intake_id != null ? String(intake.torch_kb_intake_id) : '')
+                  setTorchHidden(intake.torch_hidden)
                 }}
               >
                 Грот потока
@@ -238,6 +241,14 @@ export function AdminExpeditions() {
           closeOnBackdrop={false}
         >
           <div className={styles.form}>
+            <label className={styles.checkRow}>
+              <input
+                type="checkbox"
+                checked={torchHidden}
+                onChange={(e) => setTorchHidden(e.target.checked)}
+              />
+              Скрыть Грот и окно выпускника у участников потока
+            </label>
             <div className={styles.formRow}>
               <label htmlFor="torch_popup">Окно выпускника (пусто — общий текст)</label>
               <textarea

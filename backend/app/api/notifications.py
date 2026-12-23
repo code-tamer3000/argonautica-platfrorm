@@ -22,7 +22,7 @@ from app.schemas.notification import (
 )
 from app.services.notifications import _preview
 from app.services.redaction import redact_zoom_links
-from app.services.visibility import is_cheap_tariff
+from app.services.visibility import is_cheap_tariff, is_torch_hidden
 
 # Наблюдателю уведомления не адресуются (нет чата/задач/ответов) — весь роутер закрыт.
 router = APIRouter(
@@ -45,14 +45,15 @@ def _redacted_preview(kind: str, body: str | None, viewer_is_cheap_tariff: bool)
     return preview
 
 
-async def _unread_count(session: AsyncSession, user_id: int) -> int:
-    return (
-        await session.execute(
-            select(func.count())
-            .select_from(Notification)
-            .where(Notification.user_id == user_id, Notification.read_at.is_(None))
-        )
-    ).scalar_one()
+async def _unread_count(session: AsyncSession, user_id: int, torch_hidden: bool) -> int:
+    stmt = (
+        select(func.count())
+        .select_from(Notification)
+        .where(Notification.user_id == user_id, Notification.read_at.is_(None))
+    )
+    if torch_hidden:
+        stmt = stmt.where(Notification.kind != "torch_granted")
+    return (await session.execute(stmt)).scalar_one()
 
 
 @router.get("", response_model=NotificationListOut)
@@ -66,6 +67,7 @@ async def list_notifications(
     + счётчик непрочитанных. Старое прочитанное не удаляется — просто не попадает
     в эту выдачу (см. docs/NOTIFICATIONS.md)."""
     read_cutoff = datetime.now(UTC) - READ_FEED_RETENTION
+    torch_hidden = await is_torch_hidden(session, current_user)
     # outer join: у системных уведомлений (cabin_granted/admin) actor_id/message_id пусты.
     stmt = (
         select(Notification, User.display_name, Message.content)
@@ -80,6 +82,8 @@ async def list_notifications(
     )
     if before is not None:
         stmt = stmt.where(Notification.id < before)
+    if torch_hidden:
+        stmt = stmt.where(Notification.kind != "torch_granted")
 
     rows = (await session.execute(stmt)).all()
     # ARG-116: Zoom-ссылка в тексте новости скрыта в самой Рубке (ARG-115) — та же
@@ -106,7 +110,7 @@ async def list_notifications(
         for n, actor_name, content in rows
     ]
     return NotificationListOut(
-        items=items, unread_count=await _unread_count(session, current_user.id)
+        items=items, unread_count=await _unread_count(session, current_user.id, torch_hidden)
     )
 
 
@@ -127,8 +131,11 @@ async def mark_read(
     )
     if body.up_to_id is not None:
         stmt = stmt.where(Notification.id <= body.up_to_id)
+    torch_hidden = await is_torch_hidden(session, current_user)
+    if torch_hidden:
+        stmt = stmt.where(Notification.kind != "torch_granted")
     await session.execute(stmt)
     await session.flush()
     return NotificationListOut(
-        items=[], unread_count=await _unread_count(session, current_user.id)
+        items=[], unread_count=await _unread_count(session, current_user.id, torch_hidden)
     )

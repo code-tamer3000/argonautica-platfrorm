@@ -73,6 +73,7 @@ export interface UserOut {
   intake_welcome_message: string | null
   /** Свой текст окна выпускника у потока (ARG-169); null — общий текст. */
   intake_graduation_popup_text: string | null
+  intake_torch_hidden: boolean
   /** Мост БЗ (ARG-169): поток, чью КБ член клуба видит вдобавок к своей. */
   kb_bridge_intake_id: number | null
   kb_bridge_starts_on: string | null
@@ -500,6 +501,7 @@ export interface IntakeOut {
   graduation_popup_text: string | null
   torch_stub_text: string | null
   torch_kb_intake_id: number | null
+  torch_hidden: boolean
 }
 
 // --- Динамика (прогресс ДЗ) ---

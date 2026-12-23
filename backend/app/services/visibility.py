@@ -47,6 +47,14 @@ def intake_visible(content_intake_id: int | None, user: User) -> bool:
     return content_intake_id is None or content_intake_id == user.intake_id
 
 
+async def is_torch_hidden(session: AsyncSession, user: User) -> bool:
+    if user.role == "admin" or user.intake_id is None:
+        return False
+    return bool(await session.scalar(
+        select(Intake.torch_hidden).where(Intake.id == user.intake_id)
+    ))
+
+
 async def kb_intake_ids(session: AsyncSession, user: User) -> list[int]:
     """Потоки, чья база знаний видна юзеру (ARG-169): свой + «мост» — для члена
     клуба (`torch_unlocked`) поток `intakes.torch_kb_intake_id` его потока. Считаем
