@@ -7,9 +7,11 @@
 import itertools
 from datetime import UTC, date, datetime, timedelta
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.task import TaskAssignment
 from app.models.user import User
 from app.services.limbo import MAKEUP_TASK_TITLE
 
@@ -354,3 +356,69 @@ async def test_manual_limbo_requires_admin(
 
     resp = await client.post(f"/api/admin/users/{admin.id}/limbo", headers=user_h)
     assert resp.status_code == 403
+
+
+@pytest.mark.parametrize("assignment_status", [None, "returned"])
+async def test_limbo_roster_and_counts_use_previous_plan(
+    client: AsyncClient,
+    session: AsyncSession,
+    make_user: MakeUser,
+    assignment_status: str | None,
+) -> None:
+    admin, admin_h, user, plan_paid, plan_cheap, _ = await _setup(client, make_user)
+    cheap_user = await make_user(intake_id=admin.intake_id, plan_id=plan_cheap)
+    await make_user(plan_id=plan_paid)  # Чужой поток не должен попасть в ростер.
+    await make_user(
+        intake_id=admin.intake_id, plan_id=plan_paid, is_observer=True
+    )
+    paid_task = await _create_common_task(
+        client, admin_h, "Долг Игрока", plan_ids=[plan_paid], intake_id=admin.intake_id
+    )
+    cheap_task = await _create_common_task(
+        client, admin_h, "Задача Наблюдателя", plan_ids=[plan_cheap], intake_id=admin.intake_id
+    )
+    response = await client.patch(
+        f"/api/admin/users/{user.id}", headers=admin_h, json={"plan_id": plan_cheap}
+    )
+    assert response.status_code == 200, response.text
+    if assignment_status is not None:
+        session.add(TaskAssignment(
+            task_id=paid_task, user_id=user.id, status=assignment_status
+        ))
+        await session.commit()
+
+    async def check_task(task_id: int, expected_ids: set[int]) -> None:
+        roster = await client.get(
+            f"/api/tasks/{task_id}/assignments", headers=admin_h
+        )
+        assert roster.status_code == 200, roster.text
+        rows = roster.json()
+        assert {row["user_id"] for row in rows} == expected_ids
+        if user.id in expected_ids:
+            row = next(row for row in rows if row["user_id"] == user.id)
+            assert row["status"] == (assignment_status if task_id == paid_task else None)
+        detail = await client.get(f"/api/tasks/{task_id}", headers=admin_h)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["total_recipients"] == len(expected_ids)
+        listing = await client.get("/api/tasks", headers=admin_h)
+        assert listing.status_code == 200, listing.text
+        item = next(t for t in listing.json()["items"] if t["id"] == task_id)
+        assert item["total_recipients"] == len(expected_ids)
+
+    await check_task(paid_task, {user.id})
+    await check_task(cheap_task, {cheap_user.id})
+
+    # До ленивого разрешения даже истёкший срок не меняет ростер сам по себе.
+    db_user = await session.get(User, user.id)
+    assert db_user is not None
+    db_user.limbo_deadline_at = datetime.now(UTC) - timedelta(days=1)
+    await session.commit()
+    await check_task(paid_task, {user.id})
+    await check_task(cheap_task, {cheap_user.id})
+
+    user_h = await _headers(client, user)
+    me = await client.get("/api/auth/me", headers=user_h)
+    assert me.status_code == 200, me.text
+    assert me.json()["limbo_deadline_at"] is None
+    await check_task(paid_task, set())
+    await check_task(cheap_task, {cheap_user.id, user.id})
