@@ -3,6 +3,7 @@ name: Deploy → production
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: deploy-production
@@ -10,6 +11,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -26,6 +28,7 @@ jobs:
           ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
 
       - name: Upload and deploy the platform release
+        id: rollout
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
@@ -36,13 +39,34 @@ jobs:
           [[ $incoming =~ ^/tmp/platform-release\.[[:alnum:]]{8}$ ]]
           trap 'ssh "$server" "rm -rf -- $incoming"' EXIT
           rsync -az --exclude='.git' --exclude='/.env' ./ "$server:$incoming/"
-          ssh "$server" "bash $incoming/docker/deploy.sh $GITHUB_SHA $incoming"
+          ssh -n "$server" "PLATFORM_RELEASE_CONNECT_TO=platform.argonautica-systems.ru:443:127.0.0.1:18443 bash $incoming/docker/deploy.sh $GITHUB_SHA $incoming"
 
-      - name: Verify the shared domains
+      - name: Verify the release and shared domains from outside production
         run: |
           set -euo pipefail
-          for url in https://platform.argonautica-systems.ru/api/health \
-            https://staging.argonautica-systems.ru/ https://argonautica-systems.ru/; do
-            curl --fail --silent --show-error --max-time 20 --output /dev/null "$url"
-            printf '%s OK\n' "$url"
+          domain=platform.argonautica-systems.ru
+          curl --fail --silent --show-error --max-time 10 -D - -o /dev/null "https://$domain/api/health" |
+            awk -v sha="$GITHUB_SHA" '
+              { sub(/\r$/, "") }
+              tolower($1) == "x-platform-route:" { route=$2 }
+              tolower($1) == "x-platform-release:" { release=$2 }
+              END { exit !(route == release && (release == sha "-blue" || release == sha "-green")) }
+            '
+          for host in "$domain" staging.argonautica-systems.ru argonautica-systems.ru \
+            www.argonautica-systems.ru preview.argonautica-systems.ru agraba.art www.agraba.art \
+            metrics.argonautica-systems.ru db.argonautica-systems.ru; do
+            result=$(curl --fail --silent --show-error --location --max-time 10 --range 0-8191 \
+                -o /dev/null -w '%{http_code} %{url_effective}' "https://$host/")
+            case "$host" in
+              metrics.*|db.*) [[ $result == *"/login"* ]] ;;
+            esac
+            printf '%s %s\n' "$host" "$result"
           done
+
+      - name: Restore the previous release on failure
+        if: failure() && steps.rollout.outcome != 'skipped'
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+        run: |
+          ssh "$SSH_USER@$SSH_HOST" "PLATFORM_RELEASE_CONNECT_TO=platform.argonautica-systems.ru:443:127.0.0.1:18443 bash -s -- --rollback $GITHUB_SHA" < docker/deploy.sh
