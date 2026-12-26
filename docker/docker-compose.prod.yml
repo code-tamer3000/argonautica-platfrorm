@@ -14,6 +14,7 @@ x-backend: &backend
   env_file: ../.env
   environment:
     UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
+    PLATFORM_DEPLOY_RELEASE: ${PLATFORM_DEPLOY_RELEASE:-}
   depends_on:
     - postgres
     - redis
@@ -106,6 +107,7 @@ services:
       disable: true   # не HTTP-сервер — стандартный healthcheck неприменим
 
   frontend:
+    image: ${PLATFORM_FRONTEND_IMAGE:-platform-frontend}:${PLATFORM_FRONTEND_TAG:-latest}
     build:
       context: ../frontend
       dockerfile: Dockerfile

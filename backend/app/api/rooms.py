@@ -434,12 +434,12 @@ async def list_rooms(
 
     peers: dict[int, User] = {}
     if dm_peer_map:
-        peer_rows = await session.scalars(
+        peer_users = await session.scalars(
             select(User)
             .options(load_only(User.id, User.intake_id, User.role, User.is_navigator))
             .where(User.id.in_(set(dm_peer_map.values())))
         )
-        peers = {peer.id: peer for peer in peer_rows}
+        peers = {peer.id: peer for peer in peer_users}
 
     # Одностороннее ограничение записи в dm с админом (ARG-110, часть B): пир —
     # НЕ-навигатор-админ и у смотрящего нет рангового права ему писать. Админ
