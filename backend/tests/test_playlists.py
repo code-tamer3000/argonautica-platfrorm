@@ -512,7 +512,7 @@ async def test_list_playlists_route_not_shadowed_by_asset_id_catchall(
     Запрос перехватывался тем эндпоинтом и падал 422 (int_parsing), а не отдавал
     список. Юнит-вызов самой функции этого не ловит — маршрутизация ASGI-уровня,
     нужен реальный HTTP-запрос через приложение. `/playlists/*` должны быть
-    объявлены раньше catch-all `/{asset_id}` в api/media.py."""
+    зарегистрированы раньше catch-all `/{asset_id}` в общем роутере media."""
     author = await make_user()
     author_h = await _headers(client, author)
     a1 = await _make_audio_asset(session, author.id, "one")

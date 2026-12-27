@@ -23,8 +23,10 @@ import pytest_asyncio
 from httpx import AsyncClient
 from httpx_ws import aconnect_ws
 from httpx_ws.transport import ASGIWebSocketTransport
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.redis import redis_client
 from app.main import app
 from app.models.media import MediaAsset
 from app.models.user import User
@@ -53,8 +55,6 @@ def _buckets() -> None:
 async def _drain_queue() -> AsyncIterator[None]:
     """Между тестами чистим очередь транскода — состояние в Redis эфемерно и общее."""
     yield
-    from app.core.redis import redis_client
-
     await redis_client.delete(q.PENDING_KEY, q.INFLIGHT_KEY, q.ATTEMPTS_KEY)
 
 
@@ -177,9 +177,50 @@ async def test_confirm_video_marks_processing_and_enqueues(
     assert await _queue_has(asset["id"])
 
 
-async def _queue_has(asset_id: int) -> bool:
-    from app.core.redis import redis_client
+async def test_confirm_video_rollback_leaves_no_asset_or_job(
+    client: AsyncClient,
+    make_user: MakeUser,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = await _headers(client, await make_user())
+    data = b"video data"
+    ticket = await client.post(
+        "/api/media/uploads",
+        headers=headers,
+        json={"content_type": "video/mp4", "size": len(data), "kind": "video"},
+    )
+    assert ticket.status_code == 200, ticket.text
+    upload = ticket.json()
 
+    async with httpx.AsyncClient() as real:
+        put = await real.put(
+            upload["upload_url"], content=data, headers={"Content-Type": "video/mp4"}
+        )
+        assert put.status_code == 200, put.text
+
+    async def fail_commit(self: AsyncSession) -> None:
+        raise RuntimeError("Forced commit failure")
+
+    queue_before = await redis_client.lrange(q.PENDING_KEY, 0, -1)
+    body = {"storage_key": upload["storage_key"]}
+    with monkeypatch.context() as patch:
+        patch.setattr(AsyncSession, "commit", fail_commit)
+        with pytest.raises(RuntimeError, match="Forced commit failure"):
+            await client.post("/api/media/assets", headers=headers, json=body)
+
+    asset = await session.scalar(
+        select(MediaAsset).where(MediaAsset.storage_key == upload["storage_key"])
+    )
+    assert asset is None
+    assert await redis_client.lrange(q.PENDING_KEY, 0, -1) == queue_before
+
+    repeated = await client.post("/api/media/assets", headers=headers, json=body)
+    assert repeated.status_code == 400
+    assert repeated.json()["detail"] == "Unknown or expired upload"
+
+
+async def _queue_has(asset_id: int) -> bool:
     items = await redis_client.lrange(q.PENDING_KEY, 0, -1)
     return str(asset_id) in items
 
