@@ -13,6 +13,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.media import MediaAsset
 from app.models.user import User
 from app.services.media import (
@@ -159,6 +160,47 @@ async def test_confirm_requires_intent_and_owner(
         json={"storage_key": ticket["storage_key"]},
     )
     assert by_b.status_code == 403
+
+
+async def test_confirm_checks_storage_size_and_consumes_intent_on_success(
+    client: AsyncClient, make_user: MakeUser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "media_max_upload_bytes", 4)
+    headers = await _headers(client, await make_user())
+    ticket = await client.post(
+        "/api/media/uploads",
+        headers=headers,
+        json={"content_type": "text/plain", "size": 1, "kind": "file"},
+    )
+    assert ticket.status_code == 200, ticket.text
+    upload = ticket.json()
+    body = {"storage_key": upload["storage_key"]}
+
+    missing = await client.post("/api/media/assets", headers=headers, json=body)
+    assert missing.status_code == 400
+    assert missing.json()["detail"] == "Object not found in storage"
+
+    async with httpx.AsyncClient() as real:
+        put = await real.put(
+            upload["upload_url"], content=b"12345", headers={"Content-Type": "text/plain"}
+        )
+        assert put.status_code == 200, put.text
+        oversized = await client.post("/api/media/assets", headers=headers, json=body)
+        assert oversized.status_code == 400
+        assert oversized.json()["detail"] == "Uploaded file exceeds limit"
+
+        put = await real.put(
+            upload["upload_url"], content=b"1234", headers={"Content-Type": "text/plain"}
+        )
+        assert put.status_code == 200, put.text
+
+    confirmed = await client.post("/api/media/assets", headers=headers, json=body)
+    assert confirmed.status_code == 201, confirmed.text
+    assert confirmed.json()["size"] == 4
+
+    repeated = await client.post("/api/media/assets", headers=headers, json=body)
+    assert repeated.status_code == 400
+    assert repeated.json()["detail"] == "Unknown or expired upload"
 
 
 # --- голосовые сообщения (audio) -------------------------------------------
