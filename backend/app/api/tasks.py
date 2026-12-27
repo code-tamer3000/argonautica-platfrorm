@@ -97,7 +97,6 @@ from app.services.tasks.queries import (
 from app.services.users import avatar_url
 from app.ws import schemas as ws_schemas
 
-
 # Задачи — активность участника; наблюдателю весь раздел закрыт (в т.ч. чтение).
 router = APIRouter(
     prefix="/api/tasks",
