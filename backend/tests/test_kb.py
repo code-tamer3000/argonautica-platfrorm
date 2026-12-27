@@ -3,15 +3,57 @@
 
 MediaAsset сидим прямо через session (MinIO не нужен — presigned_get_url подписывает
 URL локально, объект в хранилище для подписи не требуется)."""
+import re
+
 from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.main import app
 from app.models.kb import KbItemMedia
 from app.models.media import MediaAsset
+from app.models.plan import Plan
 from app.models.user import User
 
 from .conftest import MakeUser, auth_headers, login
+
+
+def test_kb_openapi_operations() -> None:
+    progress = "/items/{item_id}/media/{asset_id}/progress"
+    expected = (
+        ("get", "/categories", "list_categories", "200"),
+        ("post", "/categories", "create_category", "201"),
+        ("patch", "/categories/{category_id}", "update_category", "200"),
+        ("delete", "/categories/{category_id}", "delete_category", "204"),
+        ("post", "/items", "create_item", "201"),
+        ("patch", "/items/{item_id}", "update_item", "200"),
+        ("delete", "/items/{item_id}", "delete_item", "204"),
+        ("post", "/items/{item_id}/media", "attach_media", "200"),
+        ("delete", "/items/{item_id}/media/{media_asset_id}", "detach_media", "204"),
+        ("get", "/items", "list_items", "200"),
+        ("get", "/items/{item_id}", "get_item", "200"),
+        ("get", progress, "get_video_progress", "200"),
+        ("put", progress, "set_video_progress", "200"),
+        ("delete", progress, "reset_video_progress", "204"),
+        ("get", "/items/{item_id}/comments", "list_comments", "200"),
+        ("post", "/items/{item_id}/comments", "create_comment", "201"),
+        ("delete", "/comments/{comment_id}", "delete_comment", "204"),
+    )
+    paths = {
+        path: operations for path, operations in app.openapi()["paths"].items()
+        if path.startswith("/api/kb/")
+    }
+    assert list(paths) == list(dict.fromkeys("/api/kb" + path for _, path, _, _ in expected))
+    assert {(method, path) for path, operations in paths.items() for method in operations} == {
+        (method, "/api/kb" + path) for method, path, _, _ in expected
+    }
+    for method, path, name, status_code in expected:
+        full_path = "/api/kb" + path
+        operation = paths[full_path][method]
+        path_suffix = re.sub(r"\W", "_", full_path)
+        assert operation["operationId"] == f"{name}{path_suffix}_{method}"
+        assert operation["tags"] == ["kb"]
+        assert status_code in operation["responses"]
 
 
 async def _headers(client: AsyncClient, user: User) -> dict[str, str]:
@@ -89,6 +131,34 @@ async def test_publish_makes_visible(
     assert one.status_code == 200
     listed = await client.get("/api/kb/items", headers=member_headers)
     assert item["id"] in {i["id"] for i in listed.json()}
+
+
+async def test_create_echoes_plan_ids_and_reads_return_saved_plan_ids(
+    client: AsyncClient,
+    session: AsyncSession,
+    make_user: MakeUser,
+) -> None:
+    admin = await make_user(role="admin")
+    headers = await _headers(client, admin)
+    plans = [Plan(name="KB basic", price=1000), Plan(name="KB full", price=2000)]
+    session.add_all(plans)
+    await session.commit()
+    saved_ids = sorted(plan.id for plan in plans)
+    requested_ids = [saved_ids[1], saved_ids[0], saved_ids[1]]
+
+    item = await _create_item(client, headers, title="Plans", plan_ids=requested_ids)
+    assert item["plan_ids"] == requested_ids
+
+    item_url = f"/api/kb/items/{item['id']}"
+    detail = await client.get(item_url, headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["plan_ids"] == saved_ids
+    listed = await client.get("/api/kb/items", headers=headers)
+    assert listed.status_code == 200
+    assert next(row for row in listed.json() if row["id"] == item["id"])["plan_ids"] == saved_ids
+    updated = await client.patch(item_url, headers=headers, json={"plan_ids": requested_ids})
+    assert updated.status_code == 200
+    assert updated.json()["plan_ids"] == saved_ids
 
 
 async def test_non_admin_cannot_author(
