@@ -45,7 +45,7 @@ above), not filtered out server-side. Observers are included too, as one trailin
 "Наблюдатели" section — and "observer" here is the union of two independent
 groups:
 - `users.is_observer` — the flag, set after 5 missed days (see AUTH.md/oferta);
-- holders of the `OBSERVER_TARIFF_NAME` tariff (`api/argonauts.py`, currently
+- holders of the `OBSERVER_TARIFF_NAME` tariff (`services/argonauts.py`, currently
   "Наблюдатель") — a **purchased tariff row in `plans`**, unrelated to the flag.
   A user can hold this tariff from day one with `is_observer == False` the whole
   time; either condition alone puts them in the observer section. A user with no
@@ -101,7 +101,7 @@ admin nor an observer — a bare
 
 `tasks_done` (tile) and `tasks` (detail page) count only **`common`-type tasks
 already `accepted`/`submitted`**, gated by `_completed_common_where`
-(`api/argonauts.py`) — **not** `_visible_common_where` (that one gates the Tasks
+(`services/argonauts.py`) — **not** `_visible_common_where` (that one gates the Tasks
 section itself, ARG-96, and still applies plan/intake to a task not yet done).
 The completed-task gate keeps the intake half of ARG-96 unconditionally, but
 drops the *plan* half for exactly two viewers: the card's own owner
@@ -130,7 +130,7 @@ Status shown:
 
 Each row in `tasks` also carries `submission_text` — the target's **latest**
 `TaskSubmission.body` for that assignment (`_latest_submission_bodies` in
-`api/argonauts.py`, a batched max-`created_at` join, same "history kept, take the
+`services/argonauts.py`, a batched max-`created_at` join, same "history kept, take the
 newest" shape as `_expedition_feat` below). The frontend (`ArgonautDetail.tsx`,
 `TaskRow`) expands it inline as an accordion on click — no navigation to
 `/tasks/{task_id}` needed just to read one person's submission (ARG-119); the
@@ -142,7 +142,7 @@ card (other people's submissions, review history).
 `expedition_feat` (detail page only) — the text of the target's **latest**
 submission (any status: `assigned` obviously has none, but `submitted`/
 `returned`/`accepted` all qualify — whatever they wrote last) to the task titled
-exactly `EXPEDITION_FEAT_TASK_TITLE` (`api/argonauts.py`, currently "Освобождаем
+exactly `EXPEDITION_FEAT_TASK_TITLE` (`services/argonauts.py`, currently "Освобождаем
 оперативку" — a specific existing production task, not a newly-introduced
 concept). Matched by **exact task title**, not a DB flag — nothing marks that
 task as special, so renaming it on prod silently breaks this field.
@@ -246,7 +246,7 @@ so their ids resolve normally — see "Roster composition".)
   из сериализованного тела перед отдачей). Не члену клуба нечего знать даже о
   существовании секции.
 - Состав — **все** `torch_unlocked=true` пользователи платформы (`_torch_roster`
-  в `api/argonauts.py`), кросс-интейк по конструкции клуба «Факел» (docs/TORCH.md:
+  в `services/argonauts.py`), кросс-интейк по конструкции клуба «Факел» (docs/TORCH.md:
   выпускники разных потоков в одном сообществе) — сознательное исключение из
   intake-изоляции ARG-96, но только для этого блока; `roster` рядом продолжает
   фильтровать по `intake_id` как раньше.

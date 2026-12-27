@@ -14,9 +14,9 @@ from datetime import date, timedelta
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.argonauts import EXPEDITION_FEAT_TASK_TITLE, OBSERVER_TARIFF_NAME
 from app.models.room import Room
 from app.models.user import User
+from app.services.argonauts import EXPEDITION_FEAT_TASK_TITLE, OBSERVER_TARIFF_NAME
 
 from .conftest import MakeUser, auth_headers, login
 
@@ -209,14 +209,14 @@ async def test_admin_detail_has_diary_link_when_diary_public(
 # --- tasks_done / детальный список задач --------------------------------------
 
 
-async def test_tasks_done_counts_only_accepted_visible_common(
+async def test_tasks_done_counts_only_accepted_in_roster_and_is_zero_in_torch(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
     starts_on = date.today() - timedelta(days=203)
     admin = await make_user(role="admin", intake_starts_on=starts_on)
     admin_h = await _headers(client, admin)
-    viewer = await make_user(intake_id=admin.intake_id)
-    target = await make_user(intake_id=admin.intake_id)
+    viewer = await make_user(intake_id=admin.intake_id, torch_unlocked=True)
+    target = await make_user(intake_id=admin.intake_id, torch_unlocked=True)
     viewer_h = await _headers(client, viewer)
     target_h = await _headers(client, target)
 
@@ -228,9 +228,13 @@ async def test_tasks_done_counts_only_accepted_visible_common(
     )
     assert resp.status_code == 201
 
-    listed = (await client.get("/api/argonauts", headers=viewer_h)).json()["roster"]
-    row = next(r for r in listed if r["id"] == target.id)
-    assert row["tasks_done"] == 1  # только accepted, не submitted
+    response = await client.get("/api/argonauts", headers=viewer_h)
+    assert response.status_code == 200
+    body = response.json()
+    roster_tile = next(row for row in body["roster"] if row["id"] == target.id)
+    torch_tile = next(row for row in body["torch"] if row["id"] == target.id)
+    assert roster_tile["tasks_done"] == 1  # только accepted, не submitted
+    assert torch_tile["tasks_done"] == 0
 
 
 async def test_tasks_done_ignores_task_of_foreign_plan(
