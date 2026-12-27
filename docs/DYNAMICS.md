@@ -19,9 +19,9 @@ works as usual. After `ends_on`:
 - `GET /api/dynamics/my-stats` returns `window_closed: true` and stats **frozen at `ends_on`**
   — `_calc_stats`/`_recent_days` take `today=ends_on` (the same override mechanism as the
   graduate freeze above), so overdue days stop accruing.
-- `POST /api/dynamics/pardon` → 403 (`intake_window_closed`, `app/api/dynamics.py`).
+- `POST /api/dynamics/pardon` → 403 (`intake_window_closed`, `app/services/journal.py`).
 - Sending a message into the personal diary room (`rooms.is_personal`) → 403, checked in
-  `send_message` (`app/api/messages.py`) against the room **owner's** intake window (not the
+  `send_message` (`app/services/messages.py`) against the room **owner's** intake window (not the
   poster's — matters for thread comments from someone else). This is how "no submission form"
   is enforced server-side; the frontend hides the composer and the pardon button (`ChatPane`,
   `ProfileScreen`) using the same `window_closed` flag.
@@ -123,7 +123,7 @@ A section can carry `requires_media` (`journal_sections.requires_media`, set per
 in `AdminJournal` when creating/editing a задание). When set:
 
 - **Hard gate on send**, not a scoring-only rule: `POST /api/rooms/{room_id}/messages`
-  (`app/api/messages.py`) rejects with `422` if the content starts with that section's
+  (`app/services/messages.py`) rejects with `422` if the content starts with that section's
   `<!--journal:{key}-->` marker and none of `attachment_ids` resolves to
   `media_assets.kind ∈ {'image', 'video'}`. The requirement is looked up against the
   задание active **today** (`dynamics.section_requires_media`) — the same day-boundary

@@ -13,19 +13,18 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dynamics import (
-    ProgramVersion,
     _calc_closed_days,
     _load_journal_messages_for_user,
-    _platform_today,
     _room_segments,
 )
 from app.models.message import Message
+from app.services.journal import ProgramVersion, platform_today
 
 from .conftest import AddMembership, MakeRoom, MakeUser, auth_headers, login
 
 
 def _future_date(offset_days: int) -> str:
-    return (_platform_today() + timedelta(days=3650 + offset_days)).isoformat()
+    return (platform_today() + timedelta(days=3650 + offset_days)).isoformat()
 
 
 # ─── Чистая логика разбиения на отрезки ─────────────────────────────────────
@@ -71,7 +70,7 @@ async def test_messages_read_from_chat_room_only_after_boundary(
     await add_membership(group.id, other.id)
     await session.commit()
 
-    today = _platform_today()
+    today = platform_today()
     before_day = today - timedelta(days=10)  # ещё личный дневник
     boundary = today - timedelta(days=5)  # с этого дня — задание ведёт в группу
     after_day = today - timedelta(days=2)  # уже под чат-заданием

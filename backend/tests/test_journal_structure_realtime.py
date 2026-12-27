@@ -12,13 +12,13 @@ from datetime import timedelta
 from httpx import AsyncClient
 
 import app.api.dynamics as dynamics_mod
-from app.api.dynamics import _platform_today
+from app.services.journal import platform_today
 
 from .conftest import MakeUser, auth_headers, login
 
 
 def _future_date(offset_days: int) -> str:
-    return (_platform_today() + timedelta(days=3650 + offset_days)).isoformat()
+    return (platform_today() + timedelta(days=3650 + offset_days)).isoformat()
 
 
 async def _admin_headers(client: AsyncClient, make_user: MakeUser) -> dict[str, str]:
