@@ -172,7 +172,7 @@ async def test_put_lock_before_air_date_forbidden(
     client: AsyncClient, make_user: MakeUser, session: AsyncSession
 ) -> None:
     today = datetime.now(MSK).date()
-    # Эфир открывается в полночь по Москве. Оставляем запас, если тест начат перед полуночью.
+    # Запас в сутки сохраняет сценарий до эфира даже при переходе через полночь.
     air_date = today + timedelta(days=2)
     intake = await get_or_create_intake(session, today - timedelta(days=1))
     user = await make_user(intake_id=intake.id)
