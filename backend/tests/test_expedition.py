@@ -171,12 +171,12 @@ async def _set_stages(session: AsyncSession, intake_id: int, stages: list[Intake
 async def test_put_lock_before_air_date_forbidden(
     client: AsyncClient, make_user: MakeUser, session: AsyncSession
 ) -> None:
-    # Эфир задан по Москве, независимо от часового пояса раннера.
-    tomorrow_msk = datetime.now(MSK).date() + timedelta(days=1)
-    intake = await get_or_create_intake(session, date.today() - timedelta(days=1))
+    today = datetime.now(MSK).date()
+    # Запас в сутки сохраняет сценарий до эфира даже при переходе через полночь.
+    air_date = today + timedelta(days=2)
+    intake = await get_or_create_intake(session, today - timedelta(days=1))
     user = await make_user(intake_id=intake.id)
-    stage = IntakeStage(kind="air", air_date=tomorrow_msk, air_time=time(12, 0))
-    await _set_stages(session, intake.id, [stage])
+    await _set_stages(session, intake.id, [_stage("air", air_date)])
     headers = await _headers(client, user)
 
     resp = await client.put(
