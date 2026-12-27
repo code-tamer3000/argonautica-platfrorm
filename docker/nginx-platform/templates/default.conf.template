@@ -1,0 +1,88 @@
+map $http_upgrade $platform_connection {
+    default upgrade;
+    ''      '';
+}
+
+log_format platform_proxy_perf '$request_method $uri status=$status '
+                               'bytes=$body_bytes_sent request_time=$request_time '
+                               'upstream_time=$upstream_response_time';
+
+resolver 127.0.0.11 valid=10s;
+
+include /etc/nginx/runtime/route.conf;
+
+upstream platform_storage {
+    zone platform_storage 64k;
+    server minio:9000 resolve;
+    keepalive 32;
+}
+
+server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
+}
+
+server {
+    listen 80;
+    server_name ${PLATFORM_PROXY_DOMAIN};
+    access_log /dev/stdout platform_proxy_perf;
+
+    # The edge sets these headers when it terminates HTTPS.
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $http_x_real_ip;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $platform_connection;
+
+    location = /api/health {
+        add_header X-Platform-Route $platform_route always;
+        add_header Cache-Control "no-store" always;
+        proxy_pass http://platform_api;
+    }
+
+    location /api/ {
+        proxy_pass http://platform_api;
+    }
+
+    location /ws {
+        proxy_read_timeout 3600s;
+        proxy_pass http://platform_api;
+    }
+
+    # Keep the canonical Host, path and query for signed MinIO URLs.
+    location ~ ^/(chat-media|kb-media)/ {
+        add_header Cache-Control "private, max-age=86400, immutable" always;
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering on;
+        proxy_buffers 16 64k;
+        proxy_busy_buffers_size 128k;
+        proxy_pass http://platform_storage;
+    }
+
+    root $platform_frontend_root;
+    index index.html;
+
+    location ^~ /assets/ {
+        root /srv/platform-frontend/shared;
+        try_files $uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    location ~ ^/(index\.html|sw\.js|manifest\.webmanifest)$ {
+        add_header Cache-Control "no-cache" always;
+    }
+
+    location ~* \.(js|css|woff2?|png|jpg|jpeg|gif|svg|ico|webp)$ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
