@@ -83,7 +83,6 @@ from app.services.visibility import (
     user_rank,
 )
 
-
 # «Сдано» с точки зрения ростера — принято ИЛИ ждёт проверки. 'returned'/'assigned'
 # не показываем: возврат ещё не закрыт, а невзятая задача — не «его» карточка.
 VISIBLE_TASK_STATUSES = ("accepted", "submitted")

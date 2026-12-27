@@ -14,6 +14,7 @@ from app.models.expedition import IntakeStage
 from app.models.user import User
 from app.services.expedition import (
     KING_WEN,
+    MSK,
     circle_day_number,
     fallback_stages,
     hexagram_for,
@@ -170,8 +171,9 @@ async def _set_stages(session: AsyncSession, intake_id: int, stages: list[Intake
 async def test_put_lock_before_air_date_forbidden(
     client: AsyncClient, make_user: MakeUser, session: AsyncSession
 ) -> None:
-    tomorrow = date.today() + timedelta(days=1)
-    intake = await get_or_create_intake(session, date.today() - timedelta(days=1))
+    today_msk = datetime.now(MSK).date()
+    tomorrow = today_msk + timedelta(days=1)
+    intake = await get_or_create_intake(session, today_msk - timedelta(days=1))
     user = await make_user(intake_id=intake.id)
     await _set_stages(
         session, intake.id, [_stage("air", tomorrow)]
