@@ -44,6 +44,7 @@ from app.services.tasks import (
 )
 from app.services.tasks.presenters import (
     AssignmentCounts,
+    cross_task_out,
     task_out,
     task_track_out,
     task_with_status_out,
@@ -515,3 +516,9 @@ async def get_task_assignments(
         for u in participants
         for a in [assignments_by_user.get(u.id)]
     ]
+
+
+
+async def load_cross_task_out(session: AsyncSession, task: Task) -> TaskOut:
+    attachments = (await resolve_task_attachments(session, [task.id])).get(task.id, [])
+    return cross_task_out(task, attachments)

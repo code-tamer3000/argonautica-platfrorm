@@ -72,3 +72,15 @@ def effective_deadline(task: Task, assignment: TaskAssignment | None) -> datetim
     if assignment is not None and assignment.deadline_at is not None:
         return assignment.deadline_at
     return task.deadline_at
+
+
+async def assert_assignees_exist(session: AsyncSession, user_ids: list[int]) -> None:
+    """Все переданные user_id должны существовать, иначе 422."""
+    if not user_ids:
+        return
+    found = await session.execute(
+        select(User.id).where(User.id.in_(user_ids))
+    )
+    if set(found.scalars().all()) != set(user_ids):
+        # 422 как у pydantic-валидации (константа Starlette переименована).
+        raise HTTPException(422, "Assignee not found")

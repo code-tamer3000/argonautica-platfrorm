@@ -1,11 +1,20 @@
 """Членство в парах и пересчёт завершённости парных задач."""
+from datetime import UTC, datetime
+
 from fastapi import HTTPException, status
 from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.task import Task, TaskAssignment, TaskPair, TaskPairMember, TaskSubmission
 from app.models.user import User
+from app.schemas.task import MeetingUpdate
+from app.services.tasks.access import load_task
+from app.services.tasks.assignments import assert_assignees_exist
+from app.services.tasks.calendar import sync_task_calendar_event
+from app.services.tasks.events import fan_out_task_event
+from app.ws import schemas as ws_schemas
 
 
 async def load_pair(session: AsyncSession, pair_id: int) -> TaskPair:
@@ -133,3 +142,120 @@ async def recompute_pair_completion(session: AsyncSession, pair: TaskPair) -> No
         if a.status != new_status:
             a.status = new_status
     await session.flush()
+
+
+async def replace_pair_member(
+    session: AsyncSession, task_id: int, pair_id: int, body: dict[str, int]
+) -> None:
+    """Заменить участника пары: `{old_user_id, new_user_id}`. Разрешено ТОЛЬКО пока
+    внутри пары ещё ничего не выдано (нет перекрёстных задач), иначе 409.
+    """
+    task = await load_task(session, task_id)
+    pair = await load_pair(session, pair_id)
+    if pair.task_id != task.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Pair not found")
+
+    old_id = body.get("old_user_id")
+    new_id = body.get("new_user_id")
+    if old_id is None or new_id is None:
+        raise HTTPException(422, "old_user_id and new_user_id are required")
+
+    # Внутри пары уже что-то выдано? Тогда замена запрещена.
+    existing_cross = await session.scalar(
+        select(func.count())
+        .select_from(Task)
+        .where(Task.pair_id == pair.id, Task.deleted_at.is_(None))
+    )
+    if existing_cross:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Cannot replace: tasks already exchanged"
+        )
+
+    member = await session.scalar(
+        select(TaskPairMember).where(
+            TaskPairMember.pair_id == pair.id, TaskPairMember.user_id == old_id
+        )
+    )
+    if member is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Pair member not found")
+    await assert_assignees_exist(session, [new_id])
+    # new_id не должен уже быть в паре этого задания (UNIQUE поймает, но дадим 409).
+    clash = await session.scalar(
+        select(TaskPairMember.id).where(
+            TaskPairMember.task_id == task.id, TaskPairMember.user_id == new_id
+        )
+    )
+    if clash is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "User already in a pair")
+
+    member.user_id = new_id
+    if pair.meeting_organizer_id == old_id:
+        pair.meeting_organizer_id = new_id
+    # Перекинуть назначение родительского pair-задания на нового участника.
+    old_assignment = await session.scalar(
+        select(TaskAssignment).where(
+            TaskAssignment.task_id == task.id, TaskAssignment.user_id == old_id
+        )
+    )
+    if old_assignment is not None:
+        old_assignment.user_id = new_id
+    await session.flush()
+    await fan_out_task_event(session, task, ws_schemas.task_updated_event(task.id))
+
+
+async def delete_pair(session: AsyncSession, task_id: int, pair_id: int) -> None:
+    """Расформировать пару (мягко). Скрывает перекрёстные задачи пары и снимает их
+    дедлайн-события; родительские назначения обоих участников удаляются. Скрытое
+    админское действие.
+    """
+    task = await load_task(session, task_id)
+    pair = await load_pair(session, pair_id)
+    if pair.task_id != task.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Pair not found")
+
+    member_ids = await pair_member_ids(session, pair.id)
+    now = datetime.now(UTC)
+    pair.deleted_at = now
+
+    # Мягко удалить перекрёстные задачи пары + снять их дедлайн-события.
+    cross_tasks = list(
+        (
+            await session.execute(
+                select(Task).where(Task.pair_id == pair.id, Task.deleted_at.is_(None))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for ct in cross_tasks:
+        ct.deleted_at = now
+        await sync_task_calendar_event(session, ct)
+
+    # Родительские назначения участников этой пары больше не нужны.
+    await session.execute(
+        sa_delete(TaskAssignment).where(
+            TaskAssignment.task_id == task.id,
+            TaskAssignment.user_id.in_(member_ids),
+        )
+    )
+    await session.flush()
+    await fan_out_task_event(session, task, ws_schemas.task_updated_event(task.id))
+
+
+async def update_meeting(
+    session: AsyncSession, task_id: int, pair_id: int, body: MeetingUpdate, current_user: User
+) -> None:
+    """Назначить/перенести/отменить встречу пары. Только организатор встречи (иначе
+    403). Информационное поле — уведомления не шлём (люди общаются вне системы).
+    """
+    task = await load_task(session, task_id)
+    pair = await load_pair(session, pair_id)
+    if pair.task_id != task.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Pair not found")
+    if current_user.role != "admin" and current_user.id != pair.meeting_organizer_id:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Only the meeting organizer may manage it"
+        )
+    pair.meeting_at = body.meeting_at
+    await session.flush()
+    await fan_out_task_event(session, task, ws_schemas.task_updated_event(task.id))
