@@ -15,7 +15,7 @@ from app.schemas.journal import JournalAnchorOut
 from app.services.journal import active_version_for, journal_category, load_timeline, platform_day
 from app.services.rooms import assert_room_access, load_room
 
-router = APIRouter()
+router = APIRouter(prefix="/api/rooms")
 
 
 @router.get("/{room_id}/journal-days", response_model=dict[str, list[str]])

@@ -14,7 +14,7 @@ from app.services.rooms import assert_room_access, get_or_create_channel_members
 from app.ws import schemas as ws_schemas
 from app.ws.pubsub import publish_room_event
 
-router = APIRouter()
+router = APIRouter(prefix="/api/rooms")
 
 
 async def _unread_count(

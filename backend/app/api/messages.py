@@ -17,7 +17,7 @@ from app.services.redaction import redact_zoom_links
 from app.services.rooms import assert_room_access, load_room
 from app.services.visibility import is_cheap_tariff
 
-message_router = APIRouter()
+message_router = APIRouter(prefix="/api/rooms")
 
 
 async def _unread_replies_map(
@@ -216,7 +216,8 @@ async def delete_message(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-router = APIRouter(prefix="/api/rooms", tags=["messages"])
+# Каждый вложенный роутер задаёт полный путь, который читает middleware метрик.
+router = APIRouter(tags=["messages"])
 router.include_router(message_router)
 router.include_router(message_reads.router)
 router.include_router(message_pins.router)

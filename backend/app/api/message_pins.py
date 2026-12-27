@@ -16,7 +16,7 @@ from app.services.rooms import assert_can_pin, assert_can_write, assert_room_acc
 from app.ws import schemas as ws_schemas
 from app.ws.pubsub import publish_room_event
 
-router = APIRouter()
+router = APIRouter(prefix="/api/rooms")
 
 
 def _pinned_out(pin: PinnedMessage, message: MessageOut) -> PinnedOut:

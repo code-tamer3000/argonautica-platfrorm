@@ -14,7 +14,7 @@ from app.services.rooms import assert_can_write, assert_room_access, load_room
 from app.ws import schemas as ws_schemas
 from app.ws.pubsub import publish_room_event
 
-router = APIRouter()
+router = APIRouter(prefix="/api/rooms")
 
 
 async def _reaction_count(session: AsyncSession, message_id: int) -> int:

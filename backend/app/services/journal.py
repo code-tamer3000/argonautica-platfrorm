@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.intake import Intake
 from app.models.journal import JournalProgram, JournalSection
 
-
 # Невидимый маркер категории в начале сообщения-записи: <!--journal:focus-->.
 _JOURNAL_MARKER = re.compile(r"^<!--journal:([a-z0-9_]+)-->")
 
