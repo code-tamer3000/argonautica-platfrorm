@@ -10,20 +10,19 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.calendar import list_events
 from app.api.deps import get_current_active_user, require_participant
-from app.api.expedition import lock_states_for
-from app.api.notifications import list_notifications
 from app.db.session import get_session
 from app.models.message import Message
 from app.models.room import Room
 from app.models.user import User
 from app.schemas.expedition import DashboardOut, ExpeditionOut, NewsPreviewOut, StageSpanOut
 from app.schemas.task import ProgressOut, TaskWithStatusOut
+from app.services.calendar import get_visible_events
 from app.services.dynamics import frozen_today, get_my_day_statuses
-from app.services.expedition import circle_day_number, get_stage_spans
+from app.services.expedition import circle_day_number, get_stage_spans, lock_states_for
 from app.services.graduation import is_graduated
 from app.services.journal import get_active_structure, intake_window_closed
+from app.services.notifications import get_notification_feed
 from app.services.redaction import redact_zoom_links
 from app.services.tasks import artifact_gate_for
 from app.services.tasks.queries import get_task_list
@@ -152,8 +151,10 @@ async def get_dashboard(
         tasks_progress = task_list.progress
         tasks_in_review = sum(1 for t in task_list.items if t.my_status == "submitted")
 
-    events = await list_events(current_user, session, from_=datetime.now(UTC))
-    notifications = await list_notifications(current_user, session, limit=NOTIFICATIONS_LIMIT)
+    events = await get_visible_events(
+        session, current_user, starts_from=datetime.now(UTC), starts_to=None, intake_id=None
+    )
+    notifications = await get_notification_feed(session, current_user, limit=NOTIFICATIONS_LIMIT)
     news = await _news_preview(session, current_user)
     artifact_gate = await artifact_gate_for(session, current_user)
 

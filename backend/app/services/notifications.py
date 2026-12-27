@@ -1,4 +1,4 @@
-"""Генерация уведомлений при новом сообщении.
+"""Лента уведомлений и генерация уведомлений при новом сообщении.
 
 Вызывается из эндпоинтов отправки (messages.py) в той же транзакции. Правила
 получателей (см. CLAUDE.md — треды плоские, п.2):
@@ -11,8 +11,9 @@
 import logging
 import re
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import after_commit
@@ -20,12 +21,12 @@ from app.models.message import Message
 from app.models.notification import Notification
 from app.models.room import Room, RoomMember
 from app.models.user import User
-from app.schemas.notification import NotificationOut
+from app.schemas.notification import NotificationListOut, NotificationOut
 from app.services import push as push_service
 from app.services.notify_prefs import push_allowed
 from app.services.redaction import redact_zoom_links
 from app.services.text_marks import preview_text
-from app.services.visibility import cheap_tariff_user_ids
+from app.services.visibility import cheap_tariff_user_ids, is_cheap_tariff, is_torch_hidden
 from app.ws import schemas as ws_schemas
 from app.ws.pubsub import publish_user_event
 
@@ -36,6 +37,92 @@ _PREVIEW_LEN = 120
 
 def _preview(content: str | None) -> str | None:
     return preview_text(content, _PREVIEW_LEN)
+
+
+# Сколько держим прочитанное в ленте после прочтения, прежде чем убрать из выдачи
+# (не из БД — строка остаётся, просто перестаёт попадать в этот запрос).
+READ_FEED_RETENTION = timedelta(hours=48)
+
+
+def _redacted_preview(kind: str, body: str | None, viewer_is_cheap_tariff: bool) -> str | None:
+    """ARG-116: та же Zoom-маскировка, что и в самой Рубке (ARG-115) — только для
+    уведомлений о новости (`kind == "news"`), только для дешёвого тарифа."""
+    preview = _preview(body)
+    if preview is not None and kind == "news" and viewer_is_cheap_tariff:
+        preview = redact_zoom_links(preview)
+    return preview
+
+
+async def count_unread_notifications(
+    session: AsyncSession, user_id: int, torch_hidden: bool
+) -> int:
+    stmt = (
+        select(func.count())
+        .select_from(Notification)
+        .where(Notification.user_id == user_id, Notification.read_at.is_(None))
+    )
+    if torch_hidden:
+        stmt = stmt.where(Notification.kind != "torch_granted")
+    return (await session.execute(stmt)).scalar_one()
+
+
+async def get_notification_feed(
+    session: AsyncSession,
+    viewer: User,
+    *,
+    before: int | None = None,
+    limit: int,
+) -> NotificationListOut:
+    """Непрочитанные + прочитанные не старше READ_FEED_RETENTION (курсор по id)
+    + счётчик непрочитанных. Старое прочитанное не удаляется — просто не попадает
+    в эту выдачу (см. docs/NOTIFICATIONS.md)."""
+    read_cutoff = datetime.now(UTC) - READ_FEED_RETENTION
+    torch_hidden = await is_torch_hidden(session, viewer)
+    # outer join: у системных уведомлений (cabin_granted/admin) actor_id/message_id пусты.
+    stmt = (
+        select(Notification, User.display_name, Message.content)
+        .outerjoin(User, User.id == Notification.actor_id)
+        .outerjoin(Message, Message.id == Notification.message_id)
+        .where(
+            Notification.user_id == viewer.id,
+            or_(Notification.read_at.is_(None), Notification.read_at >= read_cutoff),
+        )
+        .order_by(Notification.id.desc())
+        .limit(limit)
+    )
+    if before is not None:
+        stmt = stmt.where(Notification.id < before)
+    if torch_hidden:
+        stmt = stmt.where(Notification.kind != "torch_granted")
+
+    rows = (await session.execute(stmt)).all()
+    # ARG-116: Zoom-ссылка в тексте новости скрыта в самой Рубке (ARG-115) — та же
+    # маскировка нужна и здесь, иначе колокольчик её всё равно покажет.
+    cheap_tariff = await is_cheap_tariff(session, viewer)
+    items = [
+        NotificationOut(
+            id=n.id,
+            kind=n.kind,
+            room_id=n.room_id,
+            message_id=n.message_id,
+            actor_id=n.actor_id,
+            actor_name=actor_name,
+            preview=_redacted_preview(
+                n.kind, n.body if n.kind == "admin" else content, cheap_tariff
+            ),
+            ref_date=n.ref_date,
+            title=n.title,
+            task_id=n.task_id,
+            group_count=n.group_count,
+            created_at=n.created_at,
+            read_at=n.read_at,
+        )
+        for n, actor_name, content in rows
+    ]
+    return NotificationListOut(
+        items=items,
+        unread_count=await count_unread_notifications(session, viewer.id, torch_hidden),
+    )
 
 
 async def _reply_recipient(session: AsyncSession, message: Message) -> int | None:

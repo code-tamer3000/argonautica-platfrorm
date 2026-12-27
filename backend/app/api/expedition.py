@@ -10,21 +10,19 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_active_user, require_participant
 from app.db.session import get_session
 from app.models.expedition import ELEMENTS, ExpeditionLock
-from app.models.task import TaskAssignment
 from app.models.user import User
 from app.schemas.expedition import Element, LockIn, LockOut
 from app.services.expedition import (
-    StageSpan,
+    get_locks,
     get_stage_spans,
     hexagram_for,
-    lock_state,
+    stage_by_kind,
     unlock_moment,
 )
 
@@ -35,19 +33,12 @@ router = APIRouter(
 )
 
 
-def stage_by_kind(spans: list[StageSpan], kind: str) -> StageSpan | None:
-    return next((s for s in spans if s.kind == kind), None)
-
-
 @router.get("/locks", response_model=list[LockOut])
 async def list_locks(
     current_user: Annotated[User, Depends(get_current_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> list[ExpeditionLock]:
-    rows = await session.execute(
-        select(ExpeditionLock).where(ExpeditionLock.user_id == current_user.id)
-    )
-    return list(rows.scalars().all())
+    return await get_locks(session, current_user.id)
 
 
 @router.put("/locks/{element}", response_model=LockOut)
@@ -85,30 +76,3 @@ async def set_lock(
     lock = (await session.execute(stmt)).scalar_one()
     await session.flush()
     return LockOut.model_validate(lock)
-
-
-async def lock_states_for(
-    session: AsyncSession, current_user: User, spans: list[StageSpan]
-) -> tuple[dict[str, LockOut], dict[str, str]]:
-    """Замки участника + их состояния для уже загруженного расписания —
-    переиспользуется дашбордом (app/api/dashboard.py), которому spans нужны
-    и для самого круга, так что расписание грузится один раз, не дважды."""
-    locks_rows = await session.execute(
-        select(ExpeditionLock).where(ExpeditionLock.user_id == current_user.id)
-    )
-    locks = {lock.element: lock for lock in locks_rows.scalars().all()}
-    locks_out = {el: LockOut.model_validate(lock) for el, lock in locks.items()}
-
-    states: dict[str, str] = {}
-    for element in ELEMENTS:
-        span = stage_by_kind(spans, element)
-        task_status = None
-        if span is not None and span.task_id is not None:
-            task_status = await session.scalar(
-                select(TaskAssignment.status).where(
-                    TaskAssignment.task_id == span.task_id,
-                    TaskAssignment.user_id == current_user.id,
-                )
-            )
-        states[element] = lock_state(span, locks.get(element), task_status)
-    return locks_out, states
