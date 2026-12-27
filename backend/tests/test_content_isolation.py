@@ -170,7 +170,15 @@ async def test_channel_isolated_by_plan(client: AsyncClient, make_user: MakeUser
     with_h = await _headers(client, with_plan)
     without_h = await _headers(client, without_plan)
 
-    assert (await client.get(f"/api/rooms/{channel_id}", headers=with_h)).status_code == 200
+    detail = await client.get(f"/api/rooms/{channel_id}", headers=with_h)
+    assert detail.status_code == 200
+    assert detail.json()["plan_ids"] == [plan_a]
+
+    visible = await client.get("/api/rooms", headers=with_h)
+    assert visible.status_code == 200
+    listed_channel = next(room for room in visible.json() if room["id"] == channel_id)
+    assert listed_channel["plan_ids"] == []
+
     assert (await client.get(f"/api/rooms/{channel_id}", headers=without_h)).status_code == 403
     listed = await client.get("/api/rooms", headers=without_h)
     assert channel_id not in {r["id"] for r in listed.json()}
