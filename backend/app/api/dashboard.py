@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.calendar import list_events
 from app.api.deps import get_current_active_user, require_participant
-from app.api.expedition import lock_states_for
 from app.api.notifications import list_notifications
 from app.db.session import get_session
 from app.models.message import Message
@@ -20,8 +19,9 @@ from app.models.room import Room
 from app.models.user import User
 from app.schemas.expedition import DashboardOut, ExpeditionOut, NewsPreviewOut, StageSpanOut
 from app.schemas.task import ProgressOut, TaskWithStatusOut
-from app.services.dynamics import frozen_today, get_my_day_statuses
-from app.services.expedition import circle_day_number, get_stage_spans
+from app.services.dynamics import get_my_day_statuses
+from app.services.dynamics_queries import frozen_today
+from app.services.expedition import circle_day_number, get_stage_spans, lock_states_for
 from app.services.graduation import is_graduated
 from app.services.journal import get_active_structure, intake_window_closed
 from app.services.redaction import redact_zoom_links
