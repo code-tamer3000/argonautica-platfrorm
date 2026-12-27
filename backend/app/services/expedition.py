@@ -111,10 +111,6 @@ def fallback_stages(intake_starts_on: date) -> list[StageSpan]:
     return spans
 
 
-def stage_by_kind(spans: list[StageSpan], kind: str) -> StageSpan | None:
-    return next((s for s in spans if s.kind == kind), None)
-
-
 def stage_of_day(spans: list[StageSpan], day_number: int) -> StageSpan | None:
     for s in spans:
         if s.day_from <= day_number <= s.day_to:
@@ -179,7 +175,11 @@ async def get_stage_spans(session: AsyncSession, intake_id: int | None) -> list[
     return layout_stages(stages, intake_starts_on) if stages else fallback_stages(intake_starts_on)
 
 
-async def get_locks(session: AsyncSession, user_id: int) -> list[ExpeditionLock]:
+def stage_by_kind(spans: list[StageSpan], kind: str) -> StageSpan | None:
+    return next((s for s in spans if s.kind == kind), None)
+
+
+async def list_locks_for(session: AsyncSession, user_id: int) -> list[ExpeditionLock]:
     rows = await session.execute(
         select(ExpeditionLock).where(ExpeditionLock.user_id == user_id)
     )
@@ -190,7 +190,7 @@ async def lock_states_for(
     session: AsyncSession, current_user: User, spans: list[StageSpan]
 ) -> tuple[dict[str, LockOut], dict[str, str]]:
     """Замки участника и их состояния для уже загруженного расписания."""
-    locks = {lock.element: lock for lock in await get_locks(session, current_user.id)}
+    locks = {lock.element: lock for lock in await list_locks_for(session, current_user.id)}
     locks_out = {el: LockOut.model_validate(lock) for el, lock in locks.items()}
 
     states: dict[str, str] = {}

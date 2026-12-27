@@ -5,7 +5,7 @@
 `tasks_done`/`tasks` считаются только по common-задачам, видимым смотрящему (тот же
 двойной фильтр поток+тариф, что и в разделе «Задачи»). `expedition_feat` — текст
 последней сдачи именованной задачи «Освобождаем оперативку» (см. EXPEDITION_FEAT_TASK_TITLE
-в api/argonauts.py); `expedition_feat_task_id`/`_status` — чтобы фронт мог дать
+в services/argonauts.py); `expedition_feat_task_id`/`_status` — чтобы фронт мог дать
 владельцу профиля отредактировать её через уже существующий TaskComposer.
 """
 from datetime import datetime
@@ -27,7 +27,7 @@ class ArgonautOut(BaseModel):
     plan_name: str | None = None
     tasks_done: int
     # Не колонка БД, а признак секции «Наблюдатели»: флаг `users.is_observer` ЛИБО
-    # тариф OBSERVER_TARIFF_NAME (см. api/argonauts.py `_roster`).
+    # тариф OBSERVER_TARIFF_NAME (см. services/argonauts.py `_roster`).
     is_observer: bool = False
 
 

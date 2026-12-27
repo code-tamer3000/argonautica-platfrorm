@@ -4,7 +4,7 @@
 Как и в test_journal_structure.py: journal_programs — глобальная шкала, общая
 для всей тестовой БД. Поэтому админ-CRUD тестируем с датой старта В БУДУЩЕМ, а
 посуточное чтение из правильной комнаты — на чистых функциях/прямом вызове
-`_load_journal_messages_for_user` с самодельной шкалой (без создания программ
+`load_journal_messages_for_user` с самодельной шкалой (без создания программ
 в БД вообще).
 """
 from datetime import UTC, date, datetime, timedelta
@@ -13,11 +13,8 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.message import Message
-from app.services.dynamics import (
-    _calc_closed_days,
-    _load_journal_messages_for_user,
-    _room_segments,
-)
+from app.services.dynamics_queries import journal_room_segments, load_journal_messages_for_user
+from app.services.dynamics_stats import journal_categories_by_day
 from app.services.journal import ProgramVersion, platform_today
 
 from .conftest import AddMembership, MakeRoom, MakeUser, auth_headers, login
@@ -34,7 +31,7 @@ def test_room_segments_splits_at_every_program_boundary() -> None:
     v2 = ProgramVersion(starts_on=date(2026, 1, 10), keys=frozenset({"a"}), chat_room_id=42)
     timeline = [v1, v2]
 
-    segments = _room_segments(timeline, date(2026, 1, 1), date(2026, 1, 20))
+    segments = journal_room_segments(timeline, date(2026, 1, 1), date(2026, 1, 20))
     assert segments == [
         (date(2026, 1, 1), date(2026, 1, 9), v1),
         (date(2026, 1, 10), date(2026, 1, 20), v2),
@@ -42,12 +39,12 @@ def test_room_segments_splits_at_every_program_boundary() -> None:
 
 
 def test_room_segments_empty_range_returns_nothing() -> None:
-    assert _room_segments([], date(2026, 1, 5), date(2026, 1, 1)) == []
+    assert journal_room_segments([], date(2026, 1, 5), date(2026, 1, 1)) == []
 
 
 def test_room_segments_before_first_program_has_no_version() -> None:
     v1 = ProgramVersion(starts_on=date(2026, 1, 10), keys=frozenset({"a"}))
-    segments = _room_segments([v1], date(2026, 1, 1), date(2026, 1, 20))
+    segments = journal_room_segments([v1], date(2026, 1, 1), date(2026, 1, 20))
     assert segments[0] == (date(2026, 1, 1), date(2026, 1, 9), None)
     assert segments[1] == (date(2026, 1, 10), date(2026, 1, 20), v1)
 
@@ -118,11 +115,11 @@ async def test_messages_read_from_chat_room_only_after_boundary(
             chat_room_id=group.id,
         ),
     ]
-    messages = await _load_journal_messages_for_user(
+    messages = await load_journal_messages_for_user(
         session, participant.id, personal.id, timeline, before_day, today
     )
     assert len(messages) == 2  # ровно свои: до-переезда из дневника + из группы
-    per_day = _calc_closed_days(messages)
+    per_day = journal_categories_by_day(messages)
     assert per_day == {before_day: {"focus"}, after_day: {"focus"}}
 
 

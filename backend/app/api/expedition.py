@@ -19,9 +19,9 @@ from app.models.expedition import ELEMENTS, ExpeditionLock
 from app.models.user import User
 from app.schemas.expedition import Element, LockIn, LockOut
 from app.services.expedition import (
-    get_locks,
     get_stage_spans,
     hexagram_for,
+    list_locks_for,
     stage_by_kind,
     unlock_moment,
 )
@@ -38,7 +38,7 @@ async def list_locks(
     current_user: Annotated[User, Depends(get_current_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> list[ExpeditionLock]:
-    return await get_locks(session, current_user.id)
+    return await list_locks_for(session, current_user.id)
 
 
 @router.put("/locks/{element}", response_model=LockOut)
