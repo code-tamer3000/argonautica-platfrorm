@@ -10,12 +10,11 @@ from datetime import timedelta
 
 from httpx import AsyncClient
 
-from app.api.dynamics import (
+from app.api.dynamics import _calc_stats, _recent_days
+from app.services.journal import (
     ProgramVersion,
-    _calc_stats,
-    _platform_today,
-    _recent_days,
     active_version_for,
+    platform_today,
     required_keys_for,
 )
 
@@ -24,7 +23,7 @@ from .conftest import MakeUser, auth_headers, login
 # ─── Чистая логика шкалы заданий ────────────────────────────────────────────
 
 def _timeline():
-    today = _platform_today()
+    today = platform_today()
     start = today - timedelta(days=10)
     boundary = today - timedelta(days=5)
     return start, boundary, [
@@ -124,7 +123,7 @@ async def test_structure_returns_seeded_active_program(
 # ─── Админ-CRUD заданий ─────────────────────────────────────────────────────
 
 def _future_date(offset_days: int) -> str:
-    return (_platform_today() + timedelta(days=3650 + offset_days)).isoformat()
+    return (platform_today() + timedelta(days=3650 + offset_days)).isoformat()
 
 
 async def test_admin_create_list_delete_program(

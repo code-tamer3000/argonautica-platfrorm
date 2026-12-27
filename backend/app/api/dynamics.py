@@ -1,8 +1,6 @@
 """Динамика — прогресс ежедневных ДЗ. Пользовательская часть + утилиты для admin."""
-import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -34,6 +32,17 @@ from app.schemas.journal import (
     PardonRequest,
     RecentDay,
     UserDynamicsOut,
+)
+from app.services.journal import (
+    ProgramVersion,
+    Timeline,
+    active_version_for,
+    intake_window_closed,
+    journal_category,
+    load_timeline,
+    platform_day,
+    platform_today,
+    required_keys_for,
 )
 from app.services.media import presign_asset_urls
 from app.services.tasks import late_submissions_count, overdue_tasks_for
@@ -76,139 +85,6 @@ DEFAULT_PROGRAM_DAYS = 28
 WINDOW_PAST = 5
 WINDOW_FUTURE = 3
 
-# Невидимый маркер категории в начале сообщения-записи: <!--journal:focus-->.
-_JOURNAL_MARKER = re.compile(r"^<!--journal:([a-z0-9_]+)-->")
-
-
-@dataclass
-class ProgramVersion:
-    """Одна версия структуры дневника («задание»), действующая с `starts_on`."""
-
-    starts_on: date
-    keys: frozenset[str]
-    order: dict[str, int] = field(default_factory=dict)  # key -> position
-    # NULL — отписки идут в личный дневник (как раньше); иначе — id группы,
-    # куда на время действия этого задания переезжают отписки (см. JournalProgram).
-    chat_room_id: int | None = None
-
-
-Timeline = list[ProgramVersion]
-
-
-async def load_timeline(session: AsyncSession) -> Timeline:
-    """Шкала заданий по возрастанию `starts_on`: ключи разделов + их порядок.
-
-    Задание без разделов в шкалу не попадает (inner join) — оно не может гейтить
-    день. Активное задание дня D — с максимальным `starts_on <= D`.
-    """
-    rows = await session.execute(
-        select(
-            JournalProgram.starts_on,
-            JournalProgram.chat_room_id,
-            JournalSection.key,
-            JournalSection.position,
-        )
-        .join(JournalSection, JournalSection.program_id == JournalProgram.id)
-        .order_by(JournalProgram.starts_on, JournalSection.position)
-    )
-    by_start: dict[date, dict[str, int]] = {}
-    chat_room_by_start: dict[date, int | None] = {}
-    for starts_on, chat_room_id, key, position in rows.all():
-        by_start.setdefault(starts_on, {})[key] = position
-        chat_room_by_start[starts_on] = chat_room_id
-    return [
-        ProgramVersion(
-            starts_on=d, keys=frozenset(order), order=order,
-            chat_room_id=chat_room_by_start.get(d),
-        )
-        for d, order in sorted(by_start.items())
-    ]
-
-
-def active_version_for(day: date, timeline: Timeline) -> ProgramVersion | None:
-    """Задание, активное в день D — с максимальным `starts_on <= D`."""
-    active: ProgramVersion | None = None
-    for version in timeline:
-        if version.starts_on <= day:
-            active = version
-        else:
-            break
-    return active
-
-
-def required_keys_for(day: date, timeline: Timeline) -> frozenset[str]:
-    """Набор ключей задания, активного в этот день (пусто до первого задания)."""
-    version = active_version_for(day, timeline)
-    return version.keys if version else frozenset()
-
-
-# Журнальный день считается по московскому времени, но с дедлайном в 03:00 МСК:
-# запись, сделанная в 00:00–02:59 МСК, засчитывается за ПРЕДЫДУЩИЙ день, и до 03:00
-# журнал показывает вчерашнюю дату как «сегодня». Технически это эквивалентно
-# суткам, начинающимся в 03:00 МСК = 00:00 UTC, поэтому «журнальный день» момента
-# времени — это его дата в UTC. Считаем явно, не полагаясь на TZ Postgres.
-MSK = timezone(timedelta(hours=3))
-
-
-def _journal_category(content: str | None) -> str | None:
-    """Ключ раздела из маркера в начале записи, любой (не по фиксированному списку)."""
-    if not content:
-        return None
-    m = _JOURNAL_MARKER.match(content)
-    return m.group(1) if m else None
-
-
-def journal_category(content: str | None) -> str | None:
-    """Публичная обёртка над `_journal_category` — `send_message` (app/api/messages.py)
-    использует её, чтобы понять, отправляется ли раздел с обязательным медиа (ARG-140),
-    той же обёрточной схемой, что и `platform_today`/`load_program_start` ниже."""
-    return _journal_category(content)
-
-
-async def section_requires_media(session: AsyncSession, key: str, day: date) -> bool:
-    """Требует ли раздел `key` фото/видео к отписке в задании, активном в день `day`
-    (ARG-140). Не завязано на полный `Timeline`/`ProgramVersion` — только для гейта
-    отправки в `send_message`, вызывается лишь когда сообщение несёт журнальный маркер."""
-    program_id = await session.scalar(
-        select(JournalProgram.id)
-        .where(JournalProgram.starts_on <= day)
-        .order_by(JournalProgram.starts_on.desc())
-        .limit(1)
-    )
-    if program_id is None:
-        return False
-    return bool(
-        await session.scalar(
-            select(JournalSection.requires_media).where(
-                JournalSection.program_id == program_id,
-                JournalSection.key == key,
-            )
-        )
-    )
-
-
-def _platform_day(dt: datetime) -> date:
-    """Журнальный день произвольного момента: (МСК-время − 3ч).date().
-
-    Naive-значения трактуем как UTC (так их отдаёт Postgres при TZ=UTC). Сдвиг на
-    −3ч от МСК = граница суток в 03:00 МСК: запись до 3 ночи относится к прошлому дню.
-    """
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return (dt.astimezone(MSK) - timedelta(hours=3)).date()
-
-
-def _platform_today() -> date:
-    """Текущий платформенный день. День завершается в 03:00 Москвы."""
-    return _platform_day(datetime.now(UTC))
-
-
-def platform_today() -> date:
-    """Публичная обёртка над `_platform_today` — Круг Экспедиции (app/api/dashboard.py)
-    должен считать «сегодня» ровно по той же границе суток, что и дневник, иначе
-    маркер «сегодня» на круге и статус дня в Динамике разойдутся around 00:00–03:00 МСК."""
-    return _platform_today()
-
 
 def frozen_today(current_user: User, window_closed_on: date | None) -> date:
     """«Сегодня» для юзера, которому Динамика может быть заморожена: выпускник —
@@ -218,7 +94,7 @@ def frozen_today(current_user: User, window_closed_on: date | None) -> date:
     и `get_my_day_statuses`, и Кругом Экспедиции (app/api/dashboard.py) — маркер
     «сегодня» на круге обязан замереть в тот же день, что и статусы Динамики,
     иначе они разойдутся у выпускника."""
-    graduated_on = _platform_day(current_user.graduated_at) if current_user.graduated_at else None
+    graduated_on = platform_day(current_user.graduated_at) if current_user.graduated_at else None
     return graduated_on or window_closed_on or platform_today()
 
 
@@ -230,7 +106,7 @@ def _timeline_start(timeline: Timeline) -> date:
     старт самого раннего задания, а при пустой шкале — на сегодня (окно ещё не
     началось, просрочек нет).
     """
-    return timeline[0].starts_on if timeline else _platform_today()
+    return timeline[0].starts_on if timeline else platform_today()
 
 
 async def load_intake_starts(session: AsyncSession) -> dict[int, date]:
@@ -271,24 +147,10 @@ async def load_program_days(session: AsyncSession, intake_id: int | None) -> int
     return spans[-1].day_to if spans else DEFAULT_PROGRAM_DAYS
 
 
-async def intake_window_closed(session: AsyncSession, intake_id: int | None) -> date | None:
-    """Дата закрытия окна набора, если она уже прошла (ARG-96), иначе None.
-
-    Без набора (intake_id is None) окно не закрывается — некуда: как и в
-    program_start_for, «бесхозный» пользователь просто не гейтится этим правилом.
-    """
-    if intake_id is None:
-        return None
-    ends_on = await session.scalar(select(Intake.ends_on).where(Intake.id == intake_id))
-    if ends_on is not None and _platform_today() > ends_on:
-        return ends_on
-    return None
-
-
 def _calc_closed_days(messages: list[tuple[date, str | None]]) -> dict[date, set[str]]:
     per_day: dict[date, set[str]] = {}
     for msg_date, content in messages:
-        cat = _journal_category(content)
+        cat = journal_category(content)
         if cat is None:
             continue
         per_day.setdefault(msg_date, set()).add(cat)
@@ -308,7 +170,7 @@ def _calc_stats(
     # выпуска, иначе после экспедиции у него бесконечно копились бы просрочки, а
     # стрик обнулялся бы на следующий же день.
     program_end = program_start + timedelta(days=program_days - 1)
-    today = min(today or _platform_today(), program_end)
+    today = min(today or platform_today(), program_end)
     yesterday = today - timedelta(days=1)
     pardoned = set(pardons)
 
@@ -382,7 +244,7 @@ def _recent_days(
     program_days: int = DEFAULT_PROGRAM_DAYS,
 ) -> list[RecentDay]:
     # `today` подменяется для выпускника — окно строим вокруг дня выпуска (см. _calc_stats).
-    today = today or _platform_today()
+    today = today or platform_today()
     credited = credited or set()
     partial = partial or set()
     program_end = program_start + timedelta(days=program_days - 1)
@@ -474,7 +336,7 @@ async def _load_journal_messages_segment(
     rows = await session.execute(select(Message.created_at, Message.content).where(*conditions))
     result = []
     for r in rows.all():
-        d = _platform_day(r.created_at)
+        d = platform_day(r.created_at)
         if start <= d <= end:
             result.append((d, r.content))
     return result
@@ -584,7 +446,7 @@ async def get_my_stats(
     room_id = await _personal_room_id(session, current_user.id)
     messages = await _load_journal_messages_for_user(
         session, current_user.id, room_id, timeline,
-        program_start, window_closed_on or _platform_today(),
+        program_start, window_closed_on or platform_today(),
     )
     pardons = await _load_pardons(session, current_user.id)
     credits = await _load_credits(session, current_user.id)
@@ -652,7 +514,7 @@ async def use_pardon(
     timeline = await load_timeline(session)
     program_start = await load_program_start(session, current_user, timeline)
     program_days = await load_program_days(session, current_user.intake_id)
-    today = _platform_today()
+    today = platform_today()
 
     if body.date >= today:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Помиловать можно только прошедший день")
@@ -751,7 +613,7 @@ async def get_structure(
 ) -> JournalStructureOut:
     """Активное на сегодня задание — разделы для виджета/композера участника."""
     programs = await load_programs(session)
-    active = _active_program(programs, _platform_today())
+    active = _active_program(programs, platform_today())
     if active is None:
         return JournalStructureOut(
             program_id=None, starts_on=None, title=None, description=None, sections=[]
@@ -920,7 +782,7 @@ async def credit_day(
     # Окно считаем от набора именно этого пользователя — «раньше начала программы»
     # у участников разных наборов наступает в разные даты.
     program_start = await load_program_start(session, user, await load_timeline(session))
-    today = _platform_today()
+    today = platform_today()
     if day < program_start:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "День раньше начала программы")
     if day > today:
@@ -1032,7 +894,7 @@ async def get_all_dynamics(
         for u in participants
     }
     earliest_start = min(start_by_user.values())
-    today = _platform_today()
+    today = platform_today()
     today_start = datetime(today.year, today.month, today.day, tzinfo=UTC)
 
     # Личные каналы.
@@ -1124,7 +986,7 @@ async def get_all_dynamics(
         # видно целиком, но экспедиция для него закончилась и дальше не «идёт».
         # Окно набора закрыто (ARG-96), но человек не выпускник — тот же приём:
         # замораживаем на дате закрытия, иначе просрочки копились бы бесконечно.
-        graduated_on = _platform_day(user.graduated_at) if user.graduated_at else None
+        graduated_on = platform_day(user.graduated_at) if user.graduated_at else None
         window_ends_on = intake_ends.get(user.intake_id) if user.intake_id else None
         window_closed_on = (
             window_ends_on if window_ends_on and today > window_ends_on else None
@@ -1203,9 +1065,9 @@ async def get_admin_user_days(session: AsyncSession, user_id: int) -> list[Recen
     program_days = await load_program_days(session, user.intake_id)
     program_end = program_start + timedelta(days=program_days - 1)
 
-    graduated_on = _platform_day(user.graduated_at) if user.graduated_at else None
+    graduated_on = platform_day(user.graduated_at) if user.graduated_at else None
     window_ends_on = intake_ends.get(user.intake_id) if user.intake_id else None
-    today = _platform_today()
+    today = platform_today()
     window_closed_on = window_ends_on if window_ends_on and today > window_ends_on else None
     as_of = graduated_on or window_closed_on or today
 
