@@ -14,8 +14,8 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy import delete as sa_delete
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_active_user, require_admin, require_participant
@@ -47,11 +47,7 @@ from app.schemas.task import (
     CrossTaskCreate,
     CrossTaskUpdate,
     MeetingUpdate,
-    PairMemberOut,
-    PairOut,
-    ProgressOut,
     ReviewRequest,
-    StreamOut,
     SubmissionCreate,
     SubmissionOut,
     TaskCommentCreate,
@@ -64,27 +60,20 @@ from app.schemas.task import (
     TaskWithStatusOut,
 )
 from app.services import stream as stream_service
-from app.services.graduation import assert_not_graduated, is_graduated
+from app.services.graduation import assert_not_graduated
 from app.services.media import (
     load_attachable_playlist,
     presign_asset_urls,
-    resolve_playlists,
     resolve_submission_attachments,
     resolve_task_attachments,
 )
 from app.services.notifications import notify_task_comment, notify_task_returned
 from app.services.ratelimit import enforce_rate_limit
 from app.services.tasks import (
-    GRADUATE_BACKFILLABLE_STATUSES,
-    GRADUATE_VISIBLE_STATUSES,
-    _visible_common_where,
     assert_can_write_or_backfill,
     assert_pair_member,
     assert_task_visible,
-    attention_count,
-    compute_progress,
     cross_task_of,
-    deadline_soon,
     effective_deadline,
     fan_out_task_event,
     get_or_create_assignment,
@@ -92,15 +81,18 @@ from app.services.tasks import (
     late_submissions_count,
     load_pair,
     load_task,
-    pair_both_submitted,
     pair_member_ids,
-    participant_count,
     partner_id,
-    published_where,
     recompute_pair_completion,
-    required_task_ids_snapshot,
     sync_task_calendar_event,
-    task_status,
+)
+from app.services.tasks.queries import (
+    get_task_assignments,
+    get_task_detail,
+    get_task_list,
+    get_task_tracks,
+    load_task_out,
+    load_task_track,
 )
 from app.services.users import avatar_url
 from app.ws import schemas as ws_schemas
@@ -160,13 +152,6 @@ async def _set_task_plans(session: AsyncSession, task_id: int, plan_ids: list[in
     await session.execute(sa_delete(TaskPlan).where(TaskPlan.task_id == task_id))
     for plan_id in dict.fromkeys(plan_ids):
         session.add(TaskPlan(task_id=task_id, plan_id=plan_id))
-
-
-async def _task_plan_ids(session: AsyncSession, task_id: int) -> list[int]:
-    rows = await session.execute(
-        select(TaskPlan.plan_id).where(TaskPlan.task_id == task_id).order_by(TaskPlan.plan_id)
-    )
-    return list(rows.scalars().all())
 
 
 async def _assert_users_exist(session: AsyncSession, user_ids: list[int]) -> None:
@@ -329,31 +314,7 @@ async def create_task(
         await fan_out_task_event(
             session, task, ws_schemas.task_created_event(task.id, task.type, task.title)
         )
-    attachments = (await resolve_task_attachments(session, [task.id])).get(task.id, [])
-    playlist_out = (
-        (await resolve_playlists(session, [task.playlist_id])).get(task.playlist_id)
-        if task.playlist_id is not None
-        else None
-    )
-    return TaskOut(
-        id=task.id,
-        type=task.type,
-        questions=task.questions,
-        title=task.title,
-        body=task.body,
-        kb_item_id=task.kb_item_id,
-        pair_id=task.pair_id,
-        deadline_at=task.deadline_at,
-        publish_at=task.publish_at,
-        is_draft=task.is_draft,
-        created_by=task.created_by,
-        created_at=task.created_at,
-        attachments=attachments,
-        playlist=playlist_out,
-        intake_id=task.intake_id,
-        plan_ids=await _task_plan_ids(session, task.id),
-        source_task_id=task.source_task_id,
-    )
+    return await load_task_out(session, task)
 
 
 @router.patch("/{task_id}", response_model=TaskOut)
@@ -441,32 +402,7 @@ async def update_task(
             if was_draft
             else ws_schemas.task_updated_event(task.id),
         )
-    attachments = (await resolve_task_attachments(session, [task.id])).get(task.id, [])
-    playlist_out = (
-        (await resolve_playlists(session, [task.playlist_id])).get(task.playlist_id)
-        if task.playlist_id is not None
-        else None
-    )
-    return TaskOut(
-        id=task.id,
-        type=task.type,
-        questions=task.questions,
-        title=task.title,
-        body=task.body,
-        kb_item_id=task.kb_item_id,
-        pair_id=task.pair_id,
-        deadline_at=task.deadline_at,
-        publish_at=task.publish_at,
-        is_draft=task.is_draft,
-        created_by=task.created_by,
-        created_at=task.created_at,
-        attachments=attachments,
-        playlist=playlist_out,
-        intake_id=task.intake_id,
-        plan_ids=await _task_plan_ids(session, task.id),
-        source_task_id=task.source_task_id,
-        required_for_graduation=task.required_for_graduation,
-    )
+    return await load_task_out(session, task)
 
 
 @router.delete("/{task_id}", status_code=204)
@@ -571,7 +507,7 @@ async def review_assignment(
             task.id, assignment.id, assignment.status
         ),
     )
-    return await _track_out(session, assignment)
+    return await load_task_track(session, assignment)
 
 
 @router.get(
@@ -681,75 +617,6 @@ async def _link_task_media(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Media asset not found")
     for asset_id in ids:
         session.add(TaskMedia(task_id=task_id, media_asset_id=asset_id))
-
-
-async def _build_pair_out(
-    session: AsyncSession, pair: TaskPair, viewer: User, both_submitted: bool
-) -> PairOut:
-    """Собрать PairOut: участники, их перекрёстные задачи, встреча, права смотрящего."""
-    member_ids = await pair_member_ids(session, pair.id)
-    members: list[PairMemberOut] = []
-    for uid in member_ids:
-        ct = await cross_task_of(session, pair.id, uid)
-        editable = False
-        if ct is not None:
-            has_submission = await session.scalar(
-                select(func.count())
-                .select_from(TaskSubmission)
-                .join(TaskAssignment, TaskAssignment.id == TaskSubmission.assignment_id)
-                .where(TaskAssignment.task_id == ct.id)
-            )
-            editable = not has_submission
-        members.append(
-            PairMemberOut(
-                user_id=uid,
-                is_meeting_organizer=(uid == pair.meeting_organizer_id),
-                cross_task_id=ct.id if ct else None,
-                cross_task_editable=editable,
-            )
-        )
-    viewer_uid = viewer.id if viewer.id in member_ids else None
-    return PairOut(
-        pair_id=pair.id,
-        members=members,
-        both_submitted=both_submitted,
-        meeting_at=pair.meeting_at,
-        viewer_user_id=viewer_uid,
-        can_manage_meeting=(viewer.id == pair.meeting_organizer_id),
-    )
-
-
-async def _visible_pairs_for(
-    session: AsyncSession, task: Task, viewer: User
-) -> list[PairOut] | None:
-    """Пары парного задания, видимые смотрящему: участник — только свою; админ — все.
-    None для обычных (не pair) задач."""
-    if task.type != "pair":
-        return None
-    stmt = select(TaskPair, pair_both_submitted()).where(
-        TaskPair.task_id == task.id, TaskPair.deleted_at.is_(None)
-    )
-    if viewer.role != "admin":
-        my_pair_ids = select(TaskPairMember.pair_id).where(
-            TaskPairMember.task_id == task.id, TaskPairMember.user_id == viewer.id
-        )
-        stmt = stmt.where(TaskPair.id.in_(my_pair_ids))
-    pairs = (await session.execute(stmt.order_by(TaskPair.id))).all()
-    return [await _build_pair_out(session, pair, viewer, submitted) for pair, submitted in pairs]
-
-
-async def _visible_stream_for(
-    session: AsyncSession, task: Task, viewer: User
-) -> StreamOut | None:
-    """Состояние потока глазами смотрящего. None для задач других типов.
-
-    Едет прямо в ответе задачи (как `pairs`), чтобы экран сетки открывался одним
-    запросом. Фильтрация видимости — внутри build_stream_out.
-    """
-    if task.type != "stream":
-        return None
-    stream = await stream_service.load_stream(session, task.id)
-    return await stream_service.build_stream_out(session, task, stream, viewer)
 
 
 @router.patch("/{task_id}/pairs/{pair_id}", status_code=204)
@@ -1020,226 +887,7 @@ async def list_tasks(
     session: Annotated[AsyncSession, Depends(get_session)],
     intake_id: Annotated[int | None, Query()] = None,
 ) -> TaskListOut:
-    """Задачи, видимые юзеру: все общие + свои индивидуальные (неудалённые).
-
-    `intake_id` — «текущая экспедиция» админа (ARG-168), для остальных игнорируется:
-    оставляет общие задачи потока (или без потока) и не-общие, где есть исполнитель
-    из этого потока (или исполнителей нет вовсе).
-
-    Каждая обогащена состоянием юзера (my_status/late/deadline_soon) и агрегатами
-    (assignee_count для individual, submitted_count, accepted_count). Порядок:
-    сначала с дедлайном (по возрастанию), затем без дедлайна — по created_at desc.
-    Плюс прогресс X/Y и счётчик «требует внимания».
-    """
-    now = datetime.now(UTC)
-    days = settings.task_deadline_soon_days
-
-    # Видимые задачи: админ видит ВСЕ неудалённые (он модератор и автор — иначе
-    # созданная им individual-задача, где он не адресат, выпала бы из его списка).
-    # Участник: common ∪ (individual, где у него есть назначение).
-    # Выпускник: экспедиция пройдена — в разделе остаются задачи, которые он успел
-    # сдать, плюс те, что ещё можно доздать (GRADUATE_BACKFILLABLE_STATUSES,
-    # ARG-157), плюс обязательные для артефакта задания из снимка required_task_ids
-    # (ARG-159) даже без назначения — та же логика, что и в assert_task_visible,
-    # иначе гейт на дашборде ссылался бы на задачу, которой нет в самом списке.
-    where: list[ColumnElement[bool]] = [Task.deleted_at.is_(None)]
-    if current_user.role != "admin":
-        if is_graduated(current_user):
-            my_submitted = select(TaskAssignment.task_id).where(
-                TaskAssignment.user_id == current_user.id,
-                TaskAssignment.status.in_(
-                    GRADUATE_VISIBLE_STATUSES + GRADUATE_BACKFILLABLE_STATUSES
-                ),
-            )
-            required_ids = await required_task_ids_snapshot(session, current_user)
-            where.append(Task.id.in_(my_submitted) | Task.id.in_(required_ids))
-        else:
-            my_assigned_tasks = select(TaskAssignment.task_id).where(
-                TaskAssignment.user_id == current_user.id
-            )
-            completed_common = exists(
-                select(1).where(
-                    TaskAssignment.task_id == Task.id,
-                    TaskAssignment.user_id == current_user.id,
-                    TaskAssignment.status.in_(GRADUATE_VISIBLE_STATUSES),
-                )
-            )
-            # common-задача — с двойным фильтром поток+тариф (ARG-96, через тот же
-            # _visible_common_where что и compute_progress/attention_count — не
-            # дублируем условие второй раз, иначе Междумирье легко забыть починить
-            # в одном месте и не в другом, как уже случилось здесь). Завершённая
-            # common остаётся видимой после смены тарифа, но только в своём потоке;
-            # явные назначения остальных типов тоже не зависят от потока.
-            visible_common = and_(*_visible_common_where(current_user))
-            where.append(
-                visible_common
-                | and_(
-                    Task.type.in_(("common", "structure")),
-                    or_(Task.intake_id.is_(None), Task.intake_id == current_user.intake_id),
-                    completed_common,
-                )
-                | and_(Task.type.not_in(("common", "structure")), Task.id.in_(my_assigned_tasks))
-            )
-            # Отложенная публикация (база заданий): запланированная задача не
-            # видна не-админу, включая свою individual/pair/stream — common уже
-            # закрыт внутри _visible_common_where, здесь добиваем остальные типы.
-            where.append(published_where())
-    elif intake_id is not None:
-        cohort_assignee = exists(
-            select(1)
-            .select_from(TaskAssignment)
-            .join(User, User.id == TaskAssignment.user_id)
-            .where(TaskAssignment.task_id == Task.id, User.intake_id == intake_id)
-        )
-        any_assignee = exists(
-            select(1).where(TaskAssignment.task_id == Task.id)
-        )
-        where.append(
-            or_(
-                and_(
-                    Task.type.in_(("common", "structure")),
-                    or_(Task.intake_id.is_(None), Task.intake_id == intake_id),
-                ),
-                and_(
-                    Task.type.not_in(("common", "structure")), or_(cohort_assignee, ~any_assignee)
-                ),
-            )
-        )
-    stmt = (
-        select(Task)
-        .where(*where)
-        .order_by(
-            Task.deadline_at.is_(None),  # False (есть дедлайн) — раньше
-            Task.deadline_at.asc(),
-            Task.created_at.desc(),
-        )
-    )
-    tasks = list((await session.execute(stmt)).scalars().all())
-    task_ids = [t.id for t in tasks]
-
-    # Назначения текущего юзера по видимым задачам (my_status/late).
-    my_assignments: dict[int, TaskAssignment] = {}
-    if task_ids:
-        rows = await session.execute(
-            select(TaskAssignment).where(
-                TaskAssignment.task_id.in_(task_ids),
-                TaskAssignment.user_id == current_user.id,
-            )
-        )
-        my_assignments = {a.task_id: a for a in rows.scalars().all()}
-
-    # Агрегаты по назначениям задачи (кол-во адресатов, сдано, принято, на проверке).
-    assignee_counts: dict[int, int] = {}
-    submitted_counts: dict[int, int] = {}
-    accepted_counts: dict[int, int] = {}
-    unreviewed_counts: dict[int, int] = {}
-    if task_ids:
-        agg = await session.execute(
-            select(
-                TaskAssignment.task_id,
-                func.count(),
-                func.count().filter(
-                    TaskAssignment.status.in_(("submitted", "returned", "accepted"))
-                ),
-                func.count().filter(TaskAssignment.status == "accepted"),
-                func.count().filter(TaskAssignment.status == "submitted"),
-            )
-            .where(TaskAssignment.task_id.in_(task_ids))
-            .group_by(TaskAssignment.task_id)
-        )
-        for tid, total, submitted, accepted, unreviewed in agg.all():
-            assignee_counts[tid] = total
-            submitted_counts[tid] = submitted
-            accepted_counts[tid] = accepted
-            unreviewed_counts[tid] = unreviewed
-
-    task_attachments = await resolve_task_attachments(session, task_ids) if task_ids else {}
-    task_playlist_ids = [t.playlist_id for t in tasks if t.playlist_id is not None]
-    task_playlists = await resolve_playlists(session, task_playlist_ids)
-
-    # Тарифы каждой задачи (ARG-96) — батчем, без N+1.
-    task_plans: dict[int, list[int]] = {}
-    if task_ids:
-        plan_rows = await session.execute(
-            select(TaskPlan.task_id, TaskPlan.plan_id)
-            .where(TaskPlan.task_id.in_(task_ids))
-            .order_by(TaskPlan.plan_id)
-        )
-        for tid, pid in plan_rows.all():
-            task_plans.setdefault(tid, []).append(pid)
-
-    # Знаменатель «сдали X из Y» для common — число участников, кому она видна
-    # (поток+тариф ARG-96, без наблюдателей); переиспользуем уже забаченные
-    # task_plans, чтобы не делать по запросу на задачу.
-    participant_counts: dict[int, int] = {
-        t.id: await participant_count(session, t, plan_ids=task_plans.get(t.id, []))
-        for t in tasks
-        if t.type in ("common", "structure")
-    }
-
-    # Пары для парных заданий (участник видит свою, админ — все).
-    pairs_by_task: dict[int, list[PairOut]] = {}
-    for t in tasks:
-        if t.type == "pair":
-            visible = await _visible_pairs_for(session, t, current_user)
-            if visible is not None:
-                pairs_by_task[t.id] = visible
-
-    items = [
-        TaskWithStatusOut(
-            id=t.id,
-            type=t.type,
-            questions=t.questions,
-            title=t.title,
-            body=t.body,
-            kb_item_id=t.kb_item_id,
-            pair_id=t.pair_id,
-            deadline_at=t.deadline_at,
-            publish_at=t.publish_at,
-            is_draft=t.is_draft,
-            created_by=t.created_by,
-            created_at=t.created_at,
-            attachments=task_attachments.get(t.id, []),
-            playlist=task_playlists.get(t.playlist_id) if t.playlist_id else None,
-            pairs=pairs_by_task.get(t.id),
-            my_status=task_status(
-                t.type, t.deadline_at, a.status if (a := my_assignments.get(t.id)) else None, now
-            ),
-            late=bool(a.late) if (a := my_assignments.get(t.id)) else False,
-            deadline_soon=deadline_soon(
-                effective_deadline(t, my_assignments.get(t.id)), now, days
-            ),
-            assignee_count=(
-                assignee_counts.get(t.id, 0)
-                if t.type in ("individual", "pair")
-                else None
-            ),
-            submitted_count=submitted_counts.get(t.id, 0),
-            accepted_count=accepted_counts.get(t.id, 0),
-            unreviewed_count=(
-                0 if t.type == "structure" and t.deadline_at and t.deadline_at > now
-                else unreviewed_counts.get(t.id, 0)
-            ),
-            total_recipients=(
-                assignee_counts.get(t.id, 0)
-                if t.type in ("individual", "pair", "stream")
-                else participant_counts.get(t.id, 0)
-            ),
-            intake_id=t.intake_id,
-            plan_ids=task_plans.get(t.id, []),
-            source_task_id=t.source_task_id,
-            required_for_graduation=t.required_for_graduation,
-        )
-        for t in tasks
-    ]
-
-    done, total = await compute_progress(session, current_user)
-    attention = await attention_count(session, current_user)
-    return TaskListOut(
-        items=items,
-        progress=ProgressOut(done=done, total=total),
-        attention_count=attention,
-    )
+    return await get_task_list(session, current_user, intake_id)
 
 
 @router.get("/{task_id}", response_model=TaskWithStatusOut)
@@ -1248,75 +896,7 @@ async def get_task(
     current_user: Annotated[User, Depends(get_current_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> TaskWithStatusOut:
-    """Одна задача с состоянием юзера. individual — только адресат/админ (иначе 403)."""
-    task = await load_task(session, task_id)
-    await assert_task_visible(session, task, current_user)
-
-    now = datetime.now(UTC)
-    my = await session.scalar(
-        select(TaskAssignment).where(
-            TaskAssignment.task_id == task.id,
-            TaskAssignment.user_id == current_user.id,
-        )
-    )
-    agg = (
-        await session.execute(
-            select(
-                func.count(),
-                func.count().filter(
-                    TaskAssignment.status.in_(("submitted", "returned", "accepted"))
-                ),
-                func.count().filter(TaskAssignment.status == "accepted"),
-                func.count().filter(TaskAssignment.status == "submitted"),
-            ).where(TaskAssignment.task_id == task.id)
-        )
-    ).one()
-    total, submitted, accepted, unreviewed = agg
-    task_attachments = (await resolve_task_attachments(session, [task.id])).get(task.id, [])
-    task_playlist = (
-        (await resolve_playlists(session, [task.playlist_id])).get(task.playlist_id)
-        if task.playlist_id is not None
-        else None
-    )
-    return TaskWithStatusOut(
-        id=task.id,
-        type=task.type,
-        questions=task.questions,
-        title=task.title,
-        body=task.body,
-        kb_item_id=task.kb_item_id,
-        pair_id=task.pair_id,
-        deadline_at=task.deadline_at,
-        publish_at=task.publish_at,
-        is_draft=task.is_draft,
-        created_by=task.created_by,
-        created_at=task.created_at,
-        attachments=task_attachments,
-        playlist=task_playlist,
-        pairs=await _visible_pairs_for(session, task, current_user),
-        stream=await _visible_stream_for(session, task, current_user),
-        my_status=task_status(task.type, task.deadline_at, my.status if my else None, now),
-        late=bool(my.late) if my else False,
-        deadline_soon=deadline_soon(
-            effective_deadline(task, my), now, settings.task_deadline_soon_days
-        ),
-        assignee_count=(total if task.type in ("individual", "pair") else None),
-        submitted_count=submitted,
-        accepted_count=accepted,
-        unreviewed_count=(
-            0 if task.type == "structure" and task.deadline_at and task.deadline_at > now
-            else unreviewed
-        ),
-        total_recipients=(
-            total
-            if task.type in ("individual", "pair", "stream")
-            else await participant_count(session, task)
-        ),
-        intake_id=task.intake_id,
-        plan_ids=await _task_plan_ids(session, task.id),
-        source_task_id=task.source_task_id,
-        required_for_graduation=task.required_for_graduation,
-    )
+    return await get_task_detail(session, task_id, current_user)
 
 
 @router.get("/{task_id}/submissions", response_model=list[TaskTrackOut])
@@ -1325,40 +905,7 @@ async def list_task_submissions(
     current_user: Annotated[User, Depends(get_current_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> list[TaskTrackOut]:
-    """Треки сдач по задаче.
-
-    common: публично — все треки, где есть ≥1 сдача. individual: admin → все треки
-    адресатов; участник → только собственный трек.
-    """
-    task = await load_task(session, task_id)
-    await assert_task_visible(session, task, current_user)
-
-    assignments = list(
-        (
-            await session.execute(
-                select(TaskAssignment).where(TaskAssignment.task_id == task.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-
-    if task.type == "structure" and current_user.role != "admin":
-        assignments = [a for a in assignments if a.user_id == current_user.id]
-
-    if task.type == "individual" and current_user.role != "admin":
-        # Обычно участник видит только свой трек. Исключение: автор перекрёстной
-        # задачи (выдал её партнёру) — видит трек партнёра, чтобы её проверить.
-        is_cross_author = task.pair_id is not None and task.created_by == current_user.id
-        if not is_cross_author:
-            assignments = [a for a in assignments if a.user_id == current_user.id]
-
-    tracks = [await _track_out(session, a) for a in assignments]
-
-    if task.type == "common":
-        # Публичны только треки с хотя бы одной сдачей.
-        tracks = [t for t in tracks if t.submissions]
-    return tracks
+    return await get_task_tracks(session, task_id, current_user)
 
 
 @router.post("/{task_id}/submissions", response_model=SubmissionOut, status_code=201)
@@ -1454,100 +1001,7 @@ async def list_task_assignments(
     current_admin: Annotated[User, Depends(require_admin)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> list[AdminAssignmentOut]:
-    """Админский экран прогресса задачи: строки назначений + число сдач.
-
-    Для common (ARG-133) — ПОЛНЫЙ список тех, кому задача видна (участники по
-    потоку+тарифу, `participant_count`'s набор фильтров), включая тех, кто ещё
-    не сдавал (строки назначения у них нет — ленивое создание): у таких
-    `assignment_id`/`status`/`reviewed_at` = None, submission_count = 0,
-    deadline_at = дедлайн задачи как есть (override нечему быть — назначения нет).
-    Для individual/pair/stream — только реально назначенные (видимость там уже
-    через явное членство).
-    """
-    task = await load_task(session, task_id)
-
-    sub_count_rows = await session.execute(
-        select(TaskAssignment.id, func.count(TaskSubmission.id))
-        .outerjoin(TaskSubmission, TaskSubmission.assignment_id == TaskAssignment.id)
-        .where(TaskAssignment.task_id == task.id)
-        .group_by(TaskAssignment.id)
-    )
-    sub_counts: dict[int, int] = {aid: count for aid, count in sub_count_rows.all()}
-
-    if task.type not in ("common", "structure"):
-        rows = (
-            await session.execute(
-                select(TaskAssignment).where(TaskAssignment.task_id == task.id)
-            )
-        ).scalars().all()
-        users = {
-            u.id: u
-            for u in (
-                await session.execute(
-                    select(User).where(User.id.in_([a.user_id for a in rows]))
-                )
-            ).scalars().all()
-        }
-        signed = await presign_asset_urls(
-            session, {u.avatar_media_id for u in users.values() if u.avatar_media_id}
-        )
-        return [
-            AdminAssignmentOut(
-                assignment_id=a.id,
-                user_id=a.user_id,
-                display_name=(
-                    u.display_name if (u := users.get(a.user_id)) else f"#{a.user_id}"
-                ),
-                avatar_url=(avatar_url(u, signed) if (u := users.get(a.user_id)) else None),
-                status=a.status,
-                late=a.late,
-                reviewed_at=a.reviewed_at,
-                submission_count=sub_counts.get(a.id, 0),
-                deadline_at=effective_deadline(task, a),
-            )
-            for a in sorted(rows, key=lambda a: a.id)
-        ]
-
-    now = datetime.now(UTC)
-    # common: полный ростер видящих + LEFT JOIN уже созданных назначений.
-    plan_ids = await _task_plan_ids(session, task.id)
-    filters: list[ColumnElement[bool]] = [
-        User.role == "participant",
-        User.is_observer.is_(False),
-    ]
-    if task.intake_id is not None:
-        filters.append(User.intake_id == task.intake_id)
-    if plan_ids:
-        filters.append(User.plan_id.in_(plan_ids))
-    participants = (
-        await session.execute(select(User).where(*filters).order_by(User.display_name))
-    ).scalars().all()
-    assignments_by_user = {
-        a.user_id: a
-        for a in (
-            await session.execute(
-                select(TaskAssignment).where(TaskAssignment.task_id == task.id)
-            )
-        ).scalars().all()
-    }
-    signed = await presign_asset_urls(
-        session, {u.avatar_media_id for u in participants if u.avatar_media_id}
-    )
-    return [
-        AdminAssignmentOut(
-            assignment_id=a.id if a else None,
-            user_id=u.id,
-            display_name=u.display_name,
-            avatar_url=avatar_url(u, signed),
-            status=task_status(task.type, task.deadline_at, a.status if a else None, now),
-            late=bool(a.late) if a else False,
-            reviewed_at=a.reviewed_at if a else None,
-            submission_count=sub_counts.get(a.id, 0) if a else 0,
-            deadline_at=effective_deadline(task, a),
-        )
-        for u in participants
-        for a in [assignments_by_user.get(u.id)]
-    ]
+    return await get_task_assignments(session, task_id)
 
 
 @router.patch("/{task_id}/assignments/{user_id}/deadline", response_model=AdminAssignmentOut)
@@ -1603,45 +1057,6 @@ async def update_assignment_deadline(
 
 
 # --- внутренние хелперы -----------------------------------------------------
-
-
-async def _track_out(
-    session: AsyncSession, assignment: TaskAssignment
-) -> TaskTrackOut:
-    """Собрать трек (назначение + его сдачи с вложениями) в TaskTrackOut."""
-    submissions = list(
-        (
-            await session.execute(
-                select(TaskSubmission)
-                .where(TaskSubmission.assignment_id == assignment.id)
-                .order_by(TaskSubmission.created_at, TaskSubmission.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    attachments = await resolve_submission_attachments(
-        session, [s.id for s in submissions]
-    )
-    return TaskTrackOut(
-        assignment_id=assignment.id,
-        user_id=assignment.user_id,
-        status=assignment.status,
-        late=assignment.late,
-        reviewed_at=assignment.reviewed_at,
-        submissions=[
-            SubmissionOut(
-                id=s.id,
-                assignment_id=assignment.id,
-                user_id=assignment.user_id,
-                body=s.body,
-                answers=s.answers,
-                created_at=s.created_at,
-                attachments=attachments.get(s.id, []),
-            )
-            for s in submissions
-        ],
-    )
 
 
 async def _load_visible_submission(
