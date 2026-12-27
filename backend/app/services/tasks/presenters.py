@@ -112,3 +112,20 @@ def task_track_out(
             for s in submissions
         ],
     )
+
+
+
+def cross_task_out(cross: Task, attachments: list[AttachmentOut]) -> TaskOut:
+    """Ответ записи перекрёстной задачи с исходным составом полей."""
+    return TaskOut(
+        id=cross.id,
+        type=cross.type,
+        title=cross.title,
+        body=cross.body,
+        kb_item_id=cross.kb_item_id,
+        pair_id=cross.pair_id,
+        deadline_at=cross.deadline_at,
+        created_by=cross.created_by,
+        created_at=cross.created_at,
+        attachments=attachments,
+    )
