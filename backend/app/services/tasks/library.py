@@ -2,10 +2,18 @@
 from collections.abc import Sequence
 from datetime import datetime
 
+from fastapi import HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.intake import Intake
+from app.models.plan import Plan
 from app.models.task import Task, TaskMedia, TaskPlan
+from app.schemas.task import RepublishRequest
+from app.services.tasks.access import is_published, load_task
+from app.services.tasks.calendar import sync_task_calendar_event
+from app.services.tasks.events import fan_out_task_event
+from app.ws import schemas as ws_schemas
 
 
 async def clone_task(
@@ -101,3 +109,49 @@ async def family_published_intake_ids(
         if root in result:
             result[root].append(intake_id)
     return result
+
+
+async def republish_task(
+    session: AsyncSession, task_id: int, body: RepublishRequest, *, created_by: int
+) -> Task:
+    """Проверить и переиздать задачу в другом потоке, обновить календарь и уведомить."""
+    source = await load_task(session, task_id)
+    if source.type not in ("individual", "common") or source.pair_id is not None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Pair/stream tasks and cross-tasks cannot be republished; use «Создать на основе»",
+        )
+    if await session.get(Intake, body.intake_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Intake not found")
+    if body.plan_ids:
+        found = await session.execute(select(Plan.id).where(Plan.id.in_(body.plan_ids)))
+        if set(found.scalars().all()) != set(body.plan_ids):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Plan not found")
+
+    root_id = source.source_task_id or source.id
+    already = await family_published_intake_ids(session, [root_id])
+    if body.intake_id in already.get(root_id, []):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This task family is already republished for this intake",
+        )
+
+    clone = await clone_task(
+        session,
+        source,
+        intake_id=body.intake_id,
+        created_by=created_by,
+        deadline_at=body.deadline_at,
+        publish_at=body.publish_at,
+        plan_ids=body.plan_ids,
+    )
+    if clone.deadline_at is not None:
+        await sync_task_calendar_event(session, clone)
+    await session.refresh(clone)
+    if is_published(clone):
+        await fan_out_task_event(
+            session,
+            clone,
+            ws_schemas.task_created_event(clone.id, clone.type, clone.title),
+        )
+    return clone

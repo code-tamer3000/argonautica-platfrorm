@@ -16,16 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_active_user, require_participant
 from app.db.session import get_session
-from app.models.expedition import ELEMENTS, ExpeditionLock, IntakeStage
-from app.models.intake import Intake
+from app.models.expedition import ELEMENTS, ExpeditionLock
 from app.models.task import TaskAssignment
 from app.models.user import User
 from app.schemas.expedition import Element, LockIn, LockOut
 from app.services.expedition import (
     StageSpan,
-    fallback_stages,
+    get_stage_spans,
     hexagram_for,
-    layout_stages,
     lock_state,
     unlock_moment,
 )
@@ -35,20 +33,6 @@ router = APIRouter(
     tags=["expedition"],
     dependencies=[Depends(require_participant)],
 )
-
-
-async def get_stage_spans(session: AsyncSession, intake_id: int | None) -> list[StageSpan]:
-    """Расписание потока, разложенное по дням круга. Пустой список — нет потока
-    (`intake_id is None`) или набор не найден; иначе фолбэк на равные четверти,
-    если админка ещё не завела `intake_stages` (см. services.expedition)."""
-    if intake_id is None:
-        return []
-    intake_starts_on = await session.scalar(select(Intake.starts_on).where(Intake.id == intake_id))
-    if intake_starts_on is None:
-        return []
-    rows = await session.execute(select(IntakeStage).where(IntakeStage.intake_id == intake_id))
-    stages = list(rows.scalars().all())
-    return layout_stages(stages, intake_starts_on) if stages else fallback_stages(intake_starts_on)
 
 
 def stage_by_kind(spans: list[StageSpan], kind: str) -> StageSpan | None:

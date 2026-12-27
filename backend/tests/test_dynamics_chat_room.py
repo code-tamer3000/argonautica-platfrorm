@@ -12,12 +12,12 @@ from datetime import UTC, date, datetime, timedelta
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dynamics import (
+from app.models.message import Message
+from app.services.dynamics import (
     _calc_closed_days,
     _load_journal_messages_for_user,
     _room_segments,
 )
-from app.models.message import Message
 from app.services.journal import ProgramVersion, platform_today
 
 from .conftest import AddMembership, MakeRoom, MakeUser, auth_headers, login

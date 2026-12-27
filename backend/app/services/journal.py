@@ -3,11 +3,24 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
 
+from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
+from app.db.session import after_commit
 from app.models.intake import Intake
 from app.models.journal import JournalProgram, JournalSection
+from app.models.room import Room
+from app.schemas.journal import (
+    JournalProgramIn,
+    JournalProgramOut,
+    JournalProgramUpdate,
+    JournalSectionOut,
+    JournalStructureOut,
+)
+from app.ws.pubsub import publish_journal_structure_changed
+from app.ws.schemas import journal_structure_changed_event
 
 # Невидимый маркер категории в начале сообщения-записи: <!--journal:focus-->.
 _JOURNAL_MARKER = re.compile(r"^<!--journal:([a-z0-9_]+)-->")
@@ -141,3 +154,206 @@ async def intake_window_closed(session: AsyncSession, intake_id: int | None) -> 
     if ends_on is not None and platform_today() > ends_on:
         return ends_on
     return None
+
+
+async def load_programs(session: AsyncSession) -> list[JournalProgram]:
+    """Все задания с разделами, по возрастанию `starts_on`."""
+    result = await session.execute(
+        select(JournalProgram)
+        .options(selectinload(JournalProgram.sections))
+        .order_by(JournalProgram.starts_on)
+    )
+    return list(result.scalars().all())
+
+
+def _active_program(programs: list[JournalProgram], day: date) -> JournalProgram | None:
+    active: JournalProgram | None = None
+    for p in programs:
+        if p.starts_on <= day:
+            active = p
+        else:
+            break
+    return active
+
+
+def _section_out(s: JournalSection) -> JournalSectionOut:
+    return JournalSectionOut(
+        key=s.key,
+        emoji=s.emoji,
+        label=s.label,
+        heading=s.heading,
+        placeholder=s.placeholder,
+        input_type="title" if s.input_type == "title" else "text",
+        position=s.position,
+        requires_media=s.requires_media,
+    )
+
+
+def _program_out(p: JournalProgram) -> JournalProgramOut:
+    return JournalProgramOut(
+        id=p.id,
+        starts_on=p.starts_on,
+        title=p.title,
+        description=p.description,
+        created_by=p.created_by,
+        chat_room_id=p.chat_room_id,
+        sections=[_section_out(s) for s in p.sections],
+    )
+
+
+async def get_active_structure(session: AsyncSession) -> JournalStructureOut:
+    """Активное на сегодня задание — разделы для виджета/композера участника."""
+    programs = await load_programs(session)
+    active = _active_program(programs, platform_today())
+    if active is None:
+        return JournalStructureOut(
+            program_id=None, starts_on=None, title=None, description=None, sections=[]
+        )
+    return JournalStructureOut(
+        program_id=active.id,
+        starts_on=active.starts_on,
+        title=active.title,
+        description=active.description,
+        chat_room_id=active.chat_room_id,
+        sections=[_section_out(s) for s in active.sections],
+    )
+
+
+async def list_programs(session: AsyncSession) -> list[JournalProgramOut]:
+    return [_program_out(p) for p in await load_programs(session)]
+
+
+async def _validate_chat_room(session: AsyncSession, room_id: int | None) -> None:
+    """Целевая комната задания — только существующая группа (не личный дневник,
+    не канал, не dm): в неё пишут все её участники, а не только владелец."""
+    if room_id is None:
+        return
+    room_type = await session.scalar(select(Room.type).where(Room.id == room_id))
+    if room_type is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Комната не найдена")
+    if room_type != "group":
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "Целевой комнатой задания может быть только группа"
+        )
+
+
+def _notify_journal_structure_changed(session: AsyncSession) -> None:
+    """ARG-127: разослать всем уже открытым клиентам, что структура изменилась —
+    иначе они продолжат работать по устаревшему кэшу до фокуса/реконнекта."""
+    after_commit(
+        session, lambda: publish_journal_structure_changed(journal_structure_changed_event())
+    )
+
+
+async def create_program(
+    session: AsyncSession, body: JournalProgramIn, created_by: int
+) -> JournalProgramOut:
+    exists = await session.scalar(
+        select(JournalProgram.id).where(JournalProgram.starts_on == body.starts_on)
+    )
+    if exists is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Задание с такой датой старта уже есть"
+        )
+    await _validate_chat_room(session, body.chat_room_id)
+    program = JournalProgram(
+        starts_on=body.starts_on,
+        title=body.title,
+        description=body.description,
+        chat_room_id=body.chat_room_id,
+        created_by=created_by,
+    )
+    program.sections = [
+        JournalSection(
+            key=s.key,
+            position=i,
+            emoji=s.emoji,
+            label=s.label,
+            heading=s.heading,
+            placeholder=s.placeholder,
+            input_type=s.input_type,
+            requires_media=s.requires_media,
+        )
+        for i, s in enumerate(body.sections)
+    ]
+    session.add(program)
+    await session.flush()
+    await session.refresh(program, ["sections"])
+    _notify_journal_structure_changed(session)
+    return _program_out(program)
+
+
+async def update_program(
+    session: AsyncSession, program_id: int, body: JournalProgramUpdate
+) -> JournalProgramOut:
+    program = await session.scalar(
+        select(JournalProgram)
+        .options(selectinload(JournalProgram.sections))
+        .where(JournalProgram.id == program_id)
+    )
+    if program is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Задание не найдено")
+
+    fields = body.model_fields_set
+    if "starts_on" in fields and body.starts_on is not None:
+        clash = await session.scalar(
+            select(JournalProgram.id).where(
+                JournalProgram.starts_on == body.starts_on,
+                JournalProgram.id != program_id,
+            )
+        )
+        if clash is not None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "Задание с такой датой старта уже есть"
+            )
+        program.starts_on = body.starts_on
+    if "title" in fields:
+        program.title = body.title
+    if "description" in fields:
+        program.description = body.description
+    if "chat_room_id" in fields:
+        await _validate_chat_room(session, body.chat_room_id)
+        program.chat_room_id = body.chat_room_id
+    if body.sections is not None:
+        # Полная замена набора разделов (delete-orphan подчистит старые). ВАЖНО:
+        # сначала снять старые и ФЛАШНУТЬ отдельно — иначе unit-of-work шлёт INSERT
+        # новых строк раньше DELETE старых в одном flush, а ключ раздела при обычном
+        # редактировании текста почти всегда не меняется → UniqueViolationError на
+        # uq_journal_sections_program_key (regression, см. test_journal_structure.py).
+        program.sections = []
+        await session.flush()
+        program.sections = [
+            JournalSection(
+                key=s.key,
+                position=i,
+                emoji=s.emoji,
+                label=s.label,
+                heading=s.heading,
+                placeholder=s.placeholder,
+                input_type=s.input_type,
+                requires_media=s.requires_media,
+            )
+            for i, s in enumerate(body.sections)
+        ]
+    await session.flush()
+    await session.refresh(program, ["sections"])
+    _notify_journal_structure_changed(session)
+    return _program_out(program)
+
+
+async def delete_program(session: AsyncSession, program_id: int) -> None:
+    programs = await load_programs(session)
+    if not any(p.id == program_id for p in programs):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Задание не найдено")
+    # Нельзя удалить самое раннее задание — оно задаёт начало программы, и без него
+    # дни между его стартом и следующим заданием остались бы без структуры.
+    earliest = min(programs, key=lambda p: p.starts_on)
+    if earliest.id == program_id:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "Нельзя удалить самое раннее задание"
+        )
+    program = await session.get(JournalProgram, program_id)
+    if program is not None:
+        await session.delete(program)
+        await session.flush()
+        _notify_journal_structure_changed(session)
