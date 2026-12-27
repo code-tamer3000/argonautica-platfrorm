@@ -12,8 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.calendar import list_events
 from app.api.deps import get_current_active_user, require_participant
-from app.api.dynamics import frozen_today, get_my_day_statuses, get_structure
-from app.api.expedition import get_stage_spans, lock_states_for
+from app.api.expedition import lock_states_for
 from app.api.notifications import list_notifications
 from app.db.session import get_session
 from app.models.message import Message
@@ -21,9 +20,10 @@ from app.models.room import Room
 from app.models.user import User
 from app.schemas.expedition import DashboardOut, ExpeditionOut, NewsPreviewOut, StageSpanOut
 from app.schemas.task import ProgressOut, TaskWithStatusOut
-from app.services.expedition import circle_day_number
+from app.services.dynamics import frozen_today, get_my_day_statuses
+from app.services.expedition import circle_day_number, get_stage_spans
 from app.services.graduation import is_graduated
-from app.services.journal import intake_window_closed
+from app.services.journal import get_active_structure, intake_window_closed
 from app.services.redaction import redact_zoom_links
 from app.services.tasks import artifact_gate_for
 from app.services.tasks.queries import get_task_list
@@ -133,7 +133,7 @@ async def get_dashboard(
     tasks_progress: ProgressOut | None = None
     tasks_in_review = 0
     if current_user.role != "admin":
-        journal = await get_structure(current_user, session)
+        journal = await get_active_structure(session)
         window_closed_on = await intake_window_closed(session, current_user.intake_id)
         if expedition is not None:
             today = frozen_today(current_user, window_closed_on)

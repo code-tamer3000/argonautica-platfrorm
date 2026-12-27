@@ -1,12 +1,12 @@
-"""Круг Экспедиции — чистая логика раскладки этапов и состояния замков.
-
-Переиспользуется и агрегатом дашборда, и админ-CRUD расписания, и тестами —
-никакой из этой логики не должно оседать внутри роутеров.
-"""
+"""Круг Экспедиции — расписание, раскладка этапов и состояние замков."""
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, timezone
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models.expedition import STAGE_KINDS, ExpeditionLock, IntakeStage
+from app.models.intake import Intake
 
 MSK = timezone(timedelta(hours=3))
 
@@ -156,3 +156,17 @@ def lock_state(
 
 def hexagram_for(key_number: int) -> str:
     return KING_WEN[key_number]
+
+
+async def get_stage_spans(session: AsyncSession, intake_id: int | None) -> list[StageSpan]:
+    """Расписание потока, разложенное по дням круга. Пустой список — нет потока
+    (`intake_id is None`) или набор не найден; иначе фолбэк на равные четверти,
+    если админка ещё не завела `intake_stages`."""
+    if intake_id is None:
+        return []
+    intake_starts_on = await session.scalar(select(Intake.starts_on).where(Intake.id == intake_id))
+    if intake_starts_on is None:
+        return []
+    rows = await session.execute(select(IntakeStage).where(IntakeStage.intake_id == intake_id))
+    stages = list(rows.scalars().all())
+    return layout_stages(stages, intake_starts_on) if stages else fallback_stages(intake_starts_on)

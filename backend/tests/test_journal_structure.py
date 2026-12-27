@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from httpx import AsyncClient
 
-from app.api.dynamics import _calc_stats, _recent_days
+from app.services.dynamics import _calc_stats, _recent_days
 from app.services.journal import (
     ProgramVersion,
     active_version_for,
