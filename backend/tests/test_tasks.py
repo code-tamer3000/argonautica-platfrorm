@@ -74,6 +74,23 @@ async def test_participant_cannot_create_edit_delete(
     ).status_code == 403
 
 
+async def test_common_task_card_agrees_across_create_list_and_detail(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    admin = await make_user(role="admin")
+    member = await make_user()
+    admin_h = await _headers(client, admin)
+    member_h = await _headers(client, member)
+    task = await _create_task(client, admin_h, type="common", title="Shared", body="Instructions")
+
+    listing = await client.get("/api/tasks", headers=member_h)
+    detail = await client.get(f"/api/tasks/{task['id']}", headers=member_h)
+    assert listing.status_code == detail.status_code == 200
+    card = next(item for item in listing.json()["items"] if item["id"] == task["id"])
+    assert card == detail.json()
+    assert {field: card[field] for field in task} == task
+
+
 async def test_individual_requires_assignees(
     client: AsyncClient, make_user: MakeUser
 ) -> None:

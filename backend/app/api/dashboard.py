@@ -20,7 +20,6 @@ from app.api.dynamics import (
 )
 from app.api.expedition import get_stage_spans, lock_states_for
 from app.api.notifications import list_notifications
-from app.api.tasks import list_tasks
 from app.db.session import get_session
 from app.models.message import Message
 from app.models.room import Room
@@ -31,6 +30,7 @@ from app.services.expedition import circle_day_number
 from app.services.graduation import is_graduated
 from app.services.redaction import redact_zoom_links
 from app.services.tasks import artifact_gate_for
+from app.services.tasks.queries import get_task_list
 from app.services.text_marks import strip_inline_marks
 from app.services.visibility import is_cheap_tariff
 
@@ -146,7 +146,7 @@ async def get_dashboard(
             )
             journal_today_done = today_status == "today_closed"
         journal_locked = is_graduated(current_user) or window_closed_on is not None
-        task_list = await list_tasks(current_user, session)
+        task_list = await get_task_list(session, current_user)
         # Без обрезки по количеству: у выпускника список «надо доздать»
         # (ARG-157) может быть длиннее старого лимита в 5 — прятать часть
         # долга участнику неправильно, он должен видеть его целиком.
