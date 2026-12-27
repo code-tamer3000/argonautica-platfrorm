@@ -1,6 +1,7 @@
 """Точка входа FastAPI. Каркас — наполняется по мере разработки."""
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from os import getenv
 
 from fastapi import FastAPI, Response
 from fastapi.concurrency import run_in_threadpool
@@ -104,7 +105,10 @@ app.include_router(ws_router)
 
 
 @app.get("/api/health")
-async def health() -> dict[str, str]:
+async def health(response: Response) -> dict[str, str]:
+    release = getenv("PLATFORM_DEPLOY_RELEASE")
+    if release:
+        response.headers["X-Platform-Release"] = release
     return {"status": "ok"}
 
 
