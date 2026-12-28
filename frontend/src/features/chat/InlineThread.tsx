@@ -66,8 +66,8 @@ export function InlineThread({
   // больше последнего сообщения ленты) вечно считались бы непрочитанными.
   const lastReadRef = useRef(0)
   useEffect(() => {
-    if (!data) return
-    const maxId = Math.max(data.root.id, ...data.replies.map((r) => r.id))
+    if (!data?.replies.length) return
+    const maxId = Math.max(...data.replies.map((r) => r.id))
     if (maxId > lastReadRef.current) {
       lastReadRef.current = maxId
       markRead.mutate(maxId)

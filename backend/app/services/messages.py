@@ -128,6 +128,15 @@ async def assert_can_post(
         )
 
 
+async def _lock_news_publication(session: AsyncSession, room: Room) -> None:
+    if room.is_news:
+        # Serialize publications before assigning message IDs so the unread group
+        # always points to the newest post, even when several admins publish at once.
+        await session.execute(
+            select(Room.id).where(Room.id == room.id).with_for_update(key_share=True)
+        )
+
+
 async def send_message(
     room_id: int,
     body: SendMessageRequest,
@@ -188,6 +197,9 @@ async def send_message(
     # комнаты — это чистая презентация, не структура (см. docs/DECISIONS.md).
     if body.quoted_message_id is not None:
         await assert_quote_target(session, room_id, body.quoted_message_id)
+
+    if thread_root_id is None:
+        await _lock_news_publication(session, room)
 
     message = Message(
         room_id=room_id,
@@ -313,6 +325,7 @@ async def forward_message(
         )
     ).all()
 
+    await _lock_news_publication(session, target)
     forwarded = Message(
         room_id=target.id,
         sender_id=current_user.id,

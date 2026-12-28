@@ -82,10 +82,7 @@ class Notification(Base):
     # прямо здесь (title) + preview (первые строки тела).
     title: Mapped[str | None] = mapped_column(Text)
     body: Mapped[str | None] = mapped_column(Text)
-    # Сколько подряд идущих сообщений схлопнуто в эту строку (см. on_new_message:
-    # DM-бёрст от одного и того же собеседника, пока строка не прочитана, не плодит
-    # по уведомлению на каждое сообщение — обновляет счётчик у этой же строки).
-    # У остальных видов всегда 1.
+    # Размер сгруппированного уведомления о личке, новостях или анкетах.
     group_count: Mapped[int] = mapped_column(
         BigInteger, nullable=False, server_default=text("1")
     )

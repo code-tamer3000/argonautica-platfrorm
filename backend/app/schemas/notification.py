@@ -31,8 +31,7 @@ class NotificationOut(BaseModel):
     ref_date: date | None
     title: str | None = None
     task_id: int | None = None
-    # Сколько подряд сообщений от того же собеседника схлопнуто в эту строку
-    # (kind='dm' burst). У остальных видов всегда 1.
+    # Размер сгруппированного уведомления о личке, новостях или анкетах.
     group_count: int = 1
     created_at: datetime
     read_at: datetime | None
@@ -44,6 +43,9 @@ class NotificationListOut(BaseModel):
 
 
 class MarkReadRequest(BaseModel):
-    """Отметить прочитанными. up_to_id=None → все; иначе все с id <= up_to_id."""
+    """Отметить одну строку по notification_id, диапазон по up_to_id или всё."""
 
     up_to_id: int | None = None
+    notification_id: int | None = None
+    message_id: int | None = None
+    all_visible: bool = False

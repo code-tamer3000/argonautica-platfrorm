@@ -15,7 +15,11 @@ from app.db.session import get_session
 from app.models.notification import Notification
 from app.models.user import User
 from app.schemas.notification import MarkReadRequest, NotificationListOut
-from app.services.notifications import count_unread_notifications, get_notification_feed
+from app.services.notifications import (
+    count_unread_notifications,
+    get_notification_feed,
+    notification_visibility,
+)
 from app.services.visibility import is_torch_hidden
 
 # Наблюдателю уведомления не адресуются (нет чата/задач/ответов) — весь роутер закрыт.
@@ -31,11 +35,14 @@ async def list_notifications(
     session: Annotated[AsyncSession, Depends(get_session)],
     before: Annotated[int | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    intake_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> NotificationListOut:
     """Непрочитанные + прочитанные не старше READ_FEED_RETENTION (курсор по id)
     + счётчик непрочитанных. Старое прочитанное не удаляется — просто не попадает
     в эту выдачу (см. docs/NOTIFICATIONS.md)."""
-    return await get_notification_feed(session, current_user, before=before, limit=limit)
+    return await get_notification_feed(
+        session, current_user, before=before, limit=limit, intake_id=intake_id
+    )
 
 
 @router.post("/read", response_model=NotificationListOut)
@@ -43,24 +50,30 @@ async def mark_read(
     body: MarkReadRequest,
     current_user: Annotated[User, Depends(get_current_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
+    intake_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> NotificationListOut:
-    """Отметить прочитанными: все (up_to_id=None) или с id <= up_to_id. Идемпотентно."""
+    """Отметить одну строку, диапазон по курсору или всю видимую ленту."""
+    torch_hidden = await is_torch_hidden(session, current_user)
     stmt = (
         update(Notification)
         .where(
-            Notification.user_id == current_user.id,
+            notification_visibility(current_user, torch_hidden, intake_id),
             Notification.read_at.is_(None),
         )
         .values(read_at=datetime.now(UTC))
     )
-    if body.up_to_id is not None:
+    if body.notification_id is not None:
+        stmt = stmt.where(Notification.id == body.notification_id)
+        if body.message_id is not None:
+            # В сгруппированное уведомление могло прийти более свежее сообщение.
+            stmt = stmt.where(Notification.message_id == body.message_id)
+    elif body.up_to_id is not None and not body.all_visible:
         stmt = stmt.where(Notification.id <= body.up_to_id)
-    torch_hidden = await is_torch_hidden(session, current_user)
-    if torch_hidden:
-        stmt = stmt.where(Notification.kind != "torch_granted")
     await session.execute(stmt)
     await session.flush()
     return NotificationListOut(
         items=[],
-        unread_count=await count_unread_notifications(session, current_user.id, torch_hidden),
+        unread_count=await count_unread_notifications(
+            session, current_user, torch_hidden, intake_id
+        ),
     )
