@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
-import { useMarkRead } from '../../api/messages'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useThread } from '../../api/threads'
 import { useUsersMap } from '../../api/users'
 import { Spinner } from '../../components/Spinner'
@@ -17,6 +16,7 @@ const PREVIEW_COUNT = 5
 
 interface Props {
   roomId: number
+  initialReplyId?: number
   rootId: number
   canPin?: boolean
   readOnlyAfterGraduation: boolean
@@ -39,15 +39,14 @@ interface Props {
  * см. docs/MESSAGES.md); открытый тред обновляется по инвалидации thread-query.
  */
 export function InlineThread({
-  roomId, rootId, canPin, readOnlyAfterGraduation, isNews, markdown, onForward, onQuote, onQuoteJump,
+  roomId, rootId, initialReplyId, canPin, readOnlyAfterGraduation, isNews, markdown, onForward, onQuote, onQuoteJump,
 }: Props) {
   const { data, isLoading } = useThread(roomId, rootId)
   const [expandedAll, setExpandedAll] = useState(false)
   const users = useUsersMap()
   const setPendingEdit = useUiStore((s) => s.setPendingEdit)
-  const markRead = useMarkRead(roomId)
-  // Якорь на конце ветки: при открытии треда докручиваем ленту вниз, чтобы сразу
-  // видеть последние ответы и композер с полем «Ответить в тред».
+  // Freeze the opening boundary while viewport receipts arrive.
+  const [openingId] = useState(initialReplyId)
   const endRef = useRef<HTMLDivElement>(null)
   const scrolledRef = useRef(false)
   // «Ответить в тред» в меню не показываем — мы уже внутри треда, второй уровень
@@ -62,32 +61,20 @@ export function InlineThread({
     onForward,
   })
 
-  // Раскрытый тред двигает last_read_message_id — иначе его ответы (id может быть
-  // больше последнего сообщения ленты) вечно считались бы непрочитанными.
-  const lastReadRef = useRef(0)
-  useEffect(() => {
-    if (!data?.replies.length) return
-    const maxId = Math.max(...data.replies.map((r) => r.id))
-    if (maxId > lastReadRef.current) {
-      lastReadRef.current = maxId
-      markRead.mutate(maxId)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data])
-
   const replies = data?.replies ?? []
-  const hidden = expandedAll ? 0 : Math.max(0, replies.length - PREVIEW_COUNT)
-  const shown = hidden > 0 ? replies.slice(-PREVIEW_COUNT) : replies
+  const boundary = replies.findIndex(r => r.id === openingId)
+  const hidden = expandedAll ? 0 : Math.max(0, Math.min(
+    replies.length - PREVIEW_COUNT, boundary < 0 ? replies.length : boundary - 1,
+  ))
+  const shown = replies.slice(hidden)
 
-  // Один раз после первой загрузки ветки — плавно докрутить её конец в область
-  // видимости (block:'nearest' — сдвигаем ровно на сколько нужно, без рывка вверх).
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (scrolledRef.current || !data) return
     scrolledRef.current = true
-    requestAnimationFrame(() => {
-      endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-    })
-  }, [data])
+    const target = endRef.current?.parentElement?.querySelector(`[data-msg-id="${openingId}"]`)
+    if (target) target.scrollIntoView({ block: 'center' })
+    else endRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [data, openingId])
 
   // Сжался вьюпорт (открылась/анимируется клавиатура), пока тред раскрыт → держим
   // конец ветки в видимой области, чтобы последние ответы не прятались за клавиатурой.

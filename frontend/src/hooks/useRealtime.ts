@@ -12,6 +12,7 @@ import { useAdminUsersMap } from '../api/admin'
 import { argonautsKey } from '../api/argonauts'
 import { dashboardKey } from '../api/dashboard'
 import { journalStructureKey } from '../api/journal'
+import { unreadKey, type UnreadMessage } from '../api/messages'
 import { notificationsKey } from '../api/notifications'
 import { pinsKey } from '../api/pins'
 import { roomsKey, useRooms } from '../api/rooms'
@@ -51,9 +52,6 @@ const NOTIF_FALLBACK: Record<NotificationKind, string> = {
 function patchRooms(qc: QueryClient, fn: (rooms: RoomOut[]) => RoomOut[]): void {
   qc.setQueryData<RoomOut[]>(roomsKey, (old) => (old ? fn(old) : old))
 }
-
-const setUnread = (qc: QueryClient, roomId: number, n: number) =>
-  patchRooms(qc, (rs) => rs.map((r) => (r.id === roomId ? { ...r, unread_count: n } : r)))
 
 const incUnread = (qc: QueryClient, roomId: number) =>
   patchRooms(qc, (rs) => rs.map((r) => (r.id === roomId ? { ...r, unread_count: r.unread_count + 1 } : r)))
@@ -132,6 +130,8 @@ export function useRealtime(): void {
       // Догнать сообщения, пришедшие пока сокет был оборван: рефетчим ленту
       // открытой комнаты (остальные освежатся при открытии — они и так stale).
       const active = useUiStore.getState().activeRoomId
+      void qc.invalidateQueries({ queryKey: ['unread-messages'] })
+      void qc.invalidateQueries({ queryKey: ['thread'] })
       if (active != null) void qc.invalidateQueries({ queryKey: ['messages', active] })
     })
   }, [qc])
@@ -166,11 +166,13 @@ export function useRealtime(): void {
             qc.invalidateQueries({ queryKey: threadKey(msg.room_id, msg.thread_root_id) })
           }
           bumpRoom(qc, msg.room_id)
-          const active = useUiStore.getState().activeRoomId
-          if (msg.room_id === active) {
-            setUnread(qc, msg.room_id, 0) // ChatPane отправит POST /read
-          } else if (msg.sender_id !== me) {
+          if (msg.sender_id !== me) {
             incUnread(qc, msg.room_id)
+            qc.setQueryData<UnreadMessage[]>(unreadKey(msg.room_id), old =>
+              old && !old.some(item => item.id === msg.id)
+                ? [...old, { id: msg.id, thread_root_id: msg.thread_root_id }]
+                : old)
+            void qc.invalidateQueries({ queryKey: unreadKey(msg.room_id) })
           }
           // Дашборд показывает превью последнего поста новостного канала —
           // обновляем только на нём, не на каждом сообщении в приложении.
@@ -184,6 +186,15 @@ export function useRealtime(): void {
           break
         case 'message.deleted':
           removeMessage(qc, e.room_id, e.message_id)
+          void qc.invalidateQueries({ queryKey: unreadKey(e.room_id) })
+          void qc.invalidateQueries({ queryKey: ['thread', e.room_id] })
+          void qc.invalidateQueries({ queryKey: roomsKey })
+          break
+        case 'read':
+          if (e.user_id === me) {
+            void qc.invalidateQueries({ queryKey: unreadKey(e.room_id) })
+            void qc.invalidateQueries({ queryKey: roomsKey })
+          }
           break
         case 'attachment.updated':
           // Серверный транскод видео готов/провалился — меняем вложение по asset_id

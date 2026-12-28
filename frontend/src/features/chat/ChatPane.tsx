@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMyDynamics } from '../../api/dynamics'
 import { useJournalStructure } from '../../api/journal'
-import { useMarkRead, useMessages } from '../../api/messages'
+import { useMessages } from '../../api/messages'
 import { useRoom, useRooms, useSetRoomAvatar } from '../../api/rooms'
 import { useUsersMap } from '../../api/users'
 import { Avatar } from '../../components/Avatar'
@@ -72,7 +72,6 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
   const setJournalFreeEntry = useUiStore((s) => s.setJournalFreeEntry)
 
   const query = useMessages(roomId)
-  const markRead = useMarkRead(roomId)
   const messages = useMemo(
     () => (query.data ? query.data.pages.flat().slice().reverse() : []),
     [query.data],
@@ -211,22 +210,6 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
     }
   }, [room?.type, messages, user, roomId, setDmPeer])
 
-  // Отметить прочитанным только когда пользователь внизу ленты.
-  const lastId = messages.length ? messages[messages.length - 1].id : 0
-  const lastReadRef = useRef(0)
-  const markReadRef = useRef(markRead)
-  markReadRef.current = markRead
-
-  const tryMarkRead = useCallback(() => {
-    if (!lastId) return
-    if (lastId <= lastReadRef.current) return
-    if (!messageListRef.current?.isAtBottom()) return
-    lastReadRef.current = lastId
-    markReadRef.current.mutate(lastId)
-  }, [lastId])
-
-  useEffect(() => { tryMarkRead() }, [tryMarkRead])
-
   function navigateToMessage(msgId: number) {
     const found = messageListRef.current?.scrollToMessage(msgId)
     if (!found) { setShowPins(true); return }
@@ -294,13 +277,12 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
   const toggleThread = useCallback(
     (rootId: number) => {
       if (threadRootId === rootId) closeThread()
-      else setThreadRootId(rootId)
+      else {
+        messageListRef.current?.releaseBottom()
+        setThreadRootId(rootId)
+      }
     },
     [threadRootId, closeThread],
-  )
-  const onAtBottomChange = useCallback(
-    (bottom: boolean) => { if (bottom) tryMarkRead() },
-    [tryMarkRead],
   )
   // Уехали вверх по ленте — читаем историю/отвечаем на чужое: виджет отписки
   // (DailyJournalForm) прячем, чтобы он не съедал экран. Вернулись к низу — вернулся.
@@ -533,7 +515,8 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
         onQuote={handleQuote}
         onQuoteJump={handleQuoteJump}
         onOpenMenu={msgMenu.openMenu}
-        onAtBottomChange={onAtBottomChange}
+        onOpenThread={setThreadRootId}
+        historyError={query.isFetchNextPageError}
         onScrolledUpChange={onScrolledUpChange}
         onSwipeReply={handleSwipeReply}
         swipeEnabled={!readOnlyAfterGraduation}
