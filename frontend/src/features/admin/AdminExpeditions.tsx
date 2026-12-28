@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { activePlatformIntake, intakeDate, intakeLabel } from '../../lib/intakes'
+import { activePlatformIntake, intakeDate, intakeLabel, intakeTitle } from '../../lib/intakes'
 import {
   useAdminIntakes,
   useCreateIntake,
@@ -103,7 +103,7 @@ export function AdminExpeditions() {
       { name, starts_on: intakeStartsOn, ends_on: intakeEndsOn },
       {
         onSuccess: (intake) => {
-          toast(`Создана экспедиция: ${intakeLabel(intake)}`)
+          toast(`Создана экспедиция: ${intakeTitle(intake)}`)
           setIntakeOpen(false)
         },
         onError: (err: unknown) => {
@@ -162,7 +162,7 @@ export function AdminExpeditions() {
           <div className={styles.listItem} key={intake.id}>
             <div className={styles.listItemMain}>
               <span className={styles.listTitle}>
-                {intakeLabel(intake)} – {intakeDate(intake.ends_on)}
+                {intakeLabel(intake)}
                 {intake.id === activeIntake?.id ? ' — активная' : ''}
               </span>
               <span className={styles.listMeta}>{intake.user_count} участников</span>

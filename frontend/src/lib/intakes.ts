@@ -30,7 +30,18 @@ export function intakeDate(startsOn: string): string {
   }).replace(/\s*г\.$/, '')
 }
 
-export function intakeLabel(intake: { name?: string | null; starts_on: string }): string {
-  const date = intakeDate(intake.starts_on)
-  return intake.name?.trim() ? `${intake.name.trim()} — ${date}` : `Экспедиция от ${date}`
+type IntakeLabelFields = { name?: string | null; starts_on: string }
+
+export function intakeTitle(intake: IntakeLabelFields): string {
+  const name = intake.name?.trim()
+  if (!name) return `Экспедиция от ${intakeDate(intake.starts_on)}`
+  return /^экспедиция(?:\s|$)/iu.test(name) ? name : `Экспедиция «${name}»`
+}
+
+export function intakeLabel(intake: IntakeLabelFields & { ends_on: string }): string {
+  const title = intakeTitle(intake)
+  const end = intakeDate(intake.ends_on)
+  return intake.name?.trim()
+    ? `${title} — ${intakeDate(intake.starts_on)} – ${end}`
+    : `${title} – ${end}`
 }

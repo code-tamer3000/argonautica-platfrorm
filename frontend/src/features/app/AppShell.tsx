@@ -140,12 +140,12 @@ function Shell() {
     <div className={`col ${styles.shell}`}>
       <header className={styles.topbar}>
         <span className={styles.brand}>
-          <img className={styles.brandMark} src="/media/monogram.png" alt="" aria-hidden />
-          <span className={styles.brandText}>
+          <span className={styles.brandLine}>
+            <img className={styles.brandMark} src="/media/monogram.png" alt="" aria-hidden />
             <span className={styles.wordmark}>Аргонавтика</span>
-            {accessCtx.isAdmin && <ExpeditionSelect header />}
+            <span className={styles.brandStar} aria-hidden><StarSpark size={16} variant="icon" /></span>
           </span>
-          <span className={styles.brandStar} aria-hidden><StarSpark size={16} variant="icon" /></span>
+          {accessCtx.isAdmin && <ExpeditionSelect header />}
         </span>
         <div className={styles.spacer} />
         {!isObserver && <NotificationBell />}

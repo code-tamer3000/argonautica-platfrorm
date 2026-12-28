@@ -13,6 +13,13 @@
 }
 
 .brand {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.brandLine {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -368,8 +375,6 @@
   font-size: var(--text-ui);
 }
 
-.brand { position: relative; min-width: 0; }
-.brandText { display: grid; min-width: 0; }
 .currentExpedition {
   max-width: min(45vw, 22rem);
   overflow: hidden;
