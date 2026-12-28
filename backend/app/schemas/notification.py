@@ -44,6 +44,8 @@ class NotificationListOut(BaseModel):
 
 
 class MarkReadRequest(BaseModel):
-    """Отметить прочитанными. up_to_id=None → все; иначе все с id <= up_to_id."""
+    """Отметить одну строку по notification_id, диапазон по up_to_id или всё."""
 
     up_to_id: int | None = None
+    notification_id: int | None = None
+    message_id: int | None = None

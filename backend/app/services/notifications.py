@@ -4,7 +4,7 @@
 получателей (см. CLAUDE.md — треды плоские, п.2):
 - ответ в тред → автору КОРНЯ треда (это и есть «ответили на твоё сообщение»);
 - личка (верхний уровень в dm) → второму участнику;
-- пост в новостях (верхний уровень в is_news канале) → всем, кроме автора.
+- пост в новостях (верхний уровень в is_news канале) → участникам потока канала, кроме автора.
 Себе уведомление не создаём. Доставка в реальном времени — персональный канал
 `user:{id}` в Redis pub/sub (publish_user_event).
 """
@@ -13,7 +13,7 @@ import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import after_commit
@@ -53,17 +53,55 @@ def _redacted_preview(kind: str, body: str | None, viewer_is_cheap_tariff: bool)
     return preview
 
 
+def notification_visibility(viewer: User, torch_hidden: bool) -> ColumnElement[bool]:
+    foreign_news_room = select(Room.id).where(
+        Room.id == Notification.room_id,
+        Room.is_news.is_(True),
+    )
+    if viewer.role == "participant" and viewer.intake_id is not None:
+        foreign_news_room = foreign_news_room.where(
+            Room.intake_id.is_distinct_from(viewer.intake_id),
+        )
+
+    visible = and_(Notification.user_id == viewer.id, ~foreign_news_room.exists())
+    if torch_hidden:
+        visible = and_(visible, Notification.kind != "torch_granted")
+    return visible
+
+
 async def count_unread_notifications(
-    session: AsyncSession, user_id: int, torch_hidden: bool
+    session: AsyncSession, viewer: User, torch_hidden: bool
 ) -> int:
     stmt = (
         select(func.count())
         .select_from(Notification)
-        .where(Notification.user_id == user_id, Notification.read_at.is_(None))
+        .where(notification_visibility(viewer, torch_hidden), Notification.read_at.is_(None))
     )
-    if torch_hidden:
-        stmt = stmt.where(Notification.kind != "torch_granted")
     return (await session.execute(stmt)).scalar_one()
+
+
+async def mark_message_notifications_read(
+    session: AsyncSession, user_id: int, target: Message
+) -> None:
+    """Отметить уведомления до прочитанного сообщения в той же ленте или ветке."""
+    read_messages = select(Message.id).where(
+        Message.room_id == target.room_id,
+        Message.id <= target.id,
+        Message.thread_root_id == target.thread_root_id,
+    )
+    changed_id = await session.scalar(
+        update(Notification)
+        .where(
+            Notification.user_id == user_id,
+            Notification.room_id == target.room_id,
+            Notification.read_at.is_(None),
+            Notification.message_id.in_(read_messages),
+        )
+        .values(read_at=func.now())
+        .returning(Notification.id)
+    )
+    if changed_id is not None:
+        after_commit(session, _notif_hook(user_id, {"type": "notification.read"}))
 
 
 async def get_notification_feed(
@@ -84,7 +122,7 @@ async def get_notification_feed(
         .outerjoin(User, User.id == Notification.actor_id)
         .outerjoin(Message, Message.id == Notification.message_id)
         .where(
-            Notification.user_id == viewer.id,
+            notification_visibility(viewer, torch_hidden),
             or_(Notification.read_at.is_(None), Notification.read_at >= read_cutoff),
         )
         .order_by(Notification.id.desc())
@@ -92,9 +130,6 @@ async def get_notification_feed(
     )
     if before is not None:
         stmt = stmt.where(Notification.id < before)
-    if torch_hidden:
-        stmt = stmt.where(Notification.kind != "torch_granted")
-
     rows = (await session.execute(stmt)).all()
     # ARG-116: Zoom-ссылка в тексте новости скрыта в самой Рубке (ARG-115) — та же
     # маскировка нужна и здесь, иначе колокольчик её всё равно покажет.
@@ -121,7 +156,7 @@ async def get_notification_feed(
     ]
     return NotificationListOut(
         items=items,
-        unread_count=await count_unread_notifications(session, viewer.id, torch_hidden),
+        unread_count=await count_unread_notifications(session, viewer, torch_hidden),
     )
 
 
@@ -156,13 +191,22 @@ async def _dm_recipient(session: AsyncSession, message: Message) -> int | None:
     return recipient
 
 
-async def _news_recipients(session: AsyncSession, sender_id: int) -> list[int]:
-    """Все пользователи платформы, кроме автора поста. Наблюдателей пропускаем —
-    ленты уведомлений у них нет (пассивный доступ), незачем плодить сироты."""
-    rows = await session.execute(
-        select(User.id).where(User.id != sender_id, User.is_observer.is_(False))
+def _news_recipient_filter(intake_id: int | None) -> ColumnElement[bool]:
+    return and_(
+        User.intake_id.is_not(None),
+        User.intake_id == intake_id,
+        User.role == "participant",
+        User.is_observer.is_(False),
     )
-    return list(rows.scalars().all())
+
+
+async def _news_recipients(
+    session: AsyncSession, sender_id: int, intake_id: int | None
+) -> list[int]:
+    recipients = await session.scalars(
+        select(User.id).where(User.id != sender_id, _news_recipient_filter(intake_id))
+    )
+    return list(recipients)
 
 
 # @упоминание: `@username` — латиница/цифры/подчёркивание (как в Telegram-нике).
@@ -232,7 +276,7 @@ async def _recipients(
         recipient = await _dm_recipient(session, message)
         return "dm", [recipient] if recipient is not None else []
     if room.is_news:
-        return "news", await _news_recipients(session, message.sender_id)
+        return "news", await _news_recipients(session, message.sender_id, room.intake_id)
     # Верхнеуровневые сообщения в группах/личных каналах — только бейдж непрочитанных.
     return "", []
 
@@ -283,27 +327,24 @@ async def on_new_message(
         if not kind_by_uid:
             return
 
+        # Применяем границу Рубки также к ответам, цитатам и упоминаниям.
+        recipients = select(User.id, User.settings).where(User.id.in_(kind_by_uid))
+        if room.is_news:
+            recipients = recipients.where(_news_recipient_filter(room.intake_id))
+        settings_by_uid: dict[int, dict[str, object]] = dict(
+            (await session.execute(recipients)).tuples().all()
+        )
+        kind_by_uid = {uid: kind_by_uid[uid] for uid in settings_by_uid}
+        if not kind_by_uid:
+            return
+
         preview = _preview(message.content)
-        # ARG-116: та же Zoom-маскировка, что в самой Рубке (ARG-115) — только для
-        # уведомлений о новости и только держателям дешёвого тарифа. preview общий
-        # для всех получателей одного сообщения, а получатели с разным исходом
-        # нужны разные — считаем редактированный вариант и набор id заранее, вместо
-        # point-check на каждого в цикле ниже.
         preview_redacted = redact_zoom_links(preview) if preview is not None else None
         cheap_tariff_uids: set[int] = set()
         if preview_redacted != preview and "news" in kind_by_uid.values():
             cheap_tariff_uids = await cheap_tariff_user_ids(
                 session, [uid for uid, k in kind_by_uid.items() if k == "news"]
             )
-        # Настройки получателей — для фильтра нативного push (in-app лента идёт всем).
-        rows_settings = (
-            await session.execute(
-                select(User.id, User.settings).where(User.id.in_(kind_by_uid))
-            )
-        ).tuples().all()
-        settings_by_uid: dict[int, dict[str, object]] = {
-            uid: s for uid, s in rows_settings
-        }
         # DM-бёрст: если собеседнику уже лежит непрочитанное dm-уведомление от того же
         # автора в той же комнате, схлопываем в него (message_id/created_at/счётчик
         # обновляются) вместо новой строки — иначе «написал 5 раз подряд» даёт 5
@@ -320,6 +361,7 @@ async def on_new_message(
                         Notification.room_id == message.room_id,
                         Notification.read_at.is_(None),
                     )
+                    .with_for_update()
                 )
             ).scalars().all()
             existing_dm_by_uid = {row.user_id: row for row in existing_dm_rows}

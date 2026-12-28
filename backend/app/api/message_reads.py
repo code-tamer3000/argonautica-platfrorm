@@ -10,6 +10,7 @@ from app.db.session import after_commit, get_session
 from app.models.message import Message
 from app.models.user import User
 from app.schemas.message import ReadRequest, ReadStateOut
+from app.services.notifications import mark_message_notifications_read
 from app.services.rooms import assert_room_access, get_or_create_channel_membership, load_room
 from app.ws import schemas as ws_schemas
 from app.ws.pubsub import publish_room_event
@@ -48,6 +49,10 @@ async def mark_read(
     target = await session.get(Message, body.last_read_message_id)
     if target is None or target.room_id != room_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found in this room")
+
+    # Курсор комнаты включает и ленту, и треды. Колокольчик гасим только
+    # в области, которую открыл пользователь, до запрошенного сообщения.
+    await mark_message_notifications_read(session, current_user.id, target)
 
     if membership is None:
         if room.type != "channel":

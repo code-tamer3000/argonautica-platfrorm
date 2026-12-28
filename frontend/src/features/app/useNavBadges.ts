@@ -1,9 +1,10 @@
 import { useMemo } from 'react'
+import { useAdminUsersMap } from '../../api/admin'
 import { useRooms } from '../../api/rooms'
 import { useTasks } from '../../api/tasks'
 import { useUiStore } from '../../stores/ui'
 import { useAuth } from '../auth/AuthContext'
-import { isGrottoRoom } from '../chat/util'
+import { isDiaryChannelVisible, isGrottoRoom } from '../chat/util'
 import { findNewsRoom } from './newsRoom'
 
 export interface NavBadges {
@@ -24,6 +25,7 @@ export function useNavBadges(): NavBadges {
   const isObserver = !!user?.is_observer
   const { data: rooms } = useRooms()
   const currentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
+  const adminUsers = useAdminUsersMap(isAdmin && currentIntakeId != null)
   // Наблюдателю задачи закрыты — эндпоинт не дёргаем (иначе 403), бейдж всё равно скрыт.
   const { data: tasks } = useTasks({ enabled: !isObserver })
   return useMemo(() => {
@@ -36,10 +38,12 @@ export function useNavBadges(): NavBadges {
       if (r.is_news) continue
       if (isGrottoRoom(r, user)) torch += r.unread_count
       else if (r.type === 'dm' || r.type === 'group') chats += r.unread_count
-      else if (r.type === 'channel') channels += r.unread_count
+      else if (isDiaryChannelVisible(r, isAdmin ? currentIntakeId : null, user?.id, adminUsers)) {
+        channels += r.unread_count
+      }
     }
     // Админ задачи не выполняет — бейдж «Задачи» для него всегда пуст.
     const taskBadge = isAdmin ? 0 : (tasks?.attention_count ?? 0)
     return { chats, channels, news, rubka: chats + channels, torch, tasks: taskBadge }
-  }, [rooms, tasks, isAdmin, currentIntakeId, user])
+  }, [rooms, tasks, isAdmin, currentIntakeId, user, adminUsers])
 }

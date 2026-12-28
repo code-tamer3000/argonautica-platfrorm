@@ -15,7 +15,7 @@ import { useAuth } from '../auth/AuthContext'
 import styles from './chat.module.css'
 import { NewChatModal } from './NewChatModal'
 import { NewGroupModal } from './NewGroupModal'
-import { groupDiariesByPlan, isGrottoRoom, roomAvatarUrl, roomSubLabel, roomTitle } from './util'
+import { groupDiariesByPlan, isDiaryChannelVisible, isGrottoRoom, roomAvatarUrl, roomSubLabel, roomTitle } from './util'
 
 // 'torch' — раздел «Факел» (ARG-54, часть 2): своя dm/группа-лента, не таб
 // внутри Рубки (см. ChatLayout.basePathFor, routes.tsx). Здесь используется
@@ -97,19 +97,9 @@ export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
       : list
     // Новостной канал вынесен в верхнеуровневую кнопку «Новости» (см. AppShell) —
     // из списка каналов его исключаем, чтобы не дублировать.
-    let channels = filtered.filter((r) => r.type === 'channel' && !r.is_news)
-    const applyIntakeFilter = isAdmin && currentIntakeId != null
-    if (applyIntakeFilter) {
-      channels = channels.filter((r) => {
-        if (r.is_personal) {
-          // Свой дневник виден всегда — иначе admin потерял бы «Закреплённые».
-          if (r.created_by === me?.id) return true
-          const ownerIntakeId = adminUsers.get(r.created_by)?.intake_id
-          return ownerIntakeId == null || ownerIntakeId === currentIntakeId
-        }
-        return r.intake_id == null || r.intake_id === currentIntakeId
-      })
-    }
+    const channels = filtered.filter((room) =>
+      isDiaryChannelVisible(room, isAdmin ? currentIntakeId : null, me?.id, adminUsers),
+    )
 
     // Закреплённые сверху: собственный личный канал.
     const mine = channels.find((r) => r.is_personal && r.created_by === me?.id)

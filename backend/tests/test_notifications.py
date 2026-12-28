@@ -1,6 +1,6 @@
-"""Уведомления: личка → пиру, ответ в тред → автору корня, пост в новостях → всем;
+"""Уведомления: личка → пиру, ответ в тред → автору корня, пост в новостях → участникам потока;
 себе не шлём; отметка прочитанными гасит счётчик."""
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -34,6 +34,15 @@ async def _notifications(client: AsyncClient, headers: dict[str, str]) -> dict:
     resp = await client.get("/api/notifications", headers=headers)
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+async def _read_message(
+    client: AsyncClient, headers: dict[str, str], room_id: int, message_id: int
+) -> None:
+    resp = await client.post(
+        f"/api/rooms/{room_id}/read", headers=headers, json={"last_read_message_id": message_id}
+    )
+    assert resp.status_code == 200, resp.text
 
 
 async def _create_plan(client: AsyncClient, headers: dict[str, str], name: str) -> int:
@@ -98,7 +107,8 @@ async def test_dm_burst_collapses_into_one_notification(
     ha = await _headers(client, a)
     hb = await _headers(client, b)
 
-    await _send(client, ha, room.id, content="привет")
+    first = await _send(client, ha, room.id, content="привет")
+    [first_notice] = (await _notifications(client, hb))["items"]
     await _send(client, ha, room.id, content="как дела?")
     last = await _send(client, ha, room.id, content="ты тут?")
 
@@ -114,8 +124,18 @@ async def test_dm_burst_collapses_into_one_notification(
     # Единственная строка в БД для этого получателя, не три.
     assert await _db_count(session, b.id) == 1
 
-    # После прочтения бёрст стартует заново — следующее сообщение уже новая строка.
-    await client.post("/api/notifications/read", headers=hb, json={"up_to_id": None})
+    # Старый курсор и клик по устаревшей версии строки не гасят более новое сообщение.
+    await _read_message(client, hb, room.id, first["id"])
+    resp = await client.post(
+        "/api/notifications/read", headers=hb,
+        json={"notification_id": first_notice["id"], "message_id": first["id"]},
+    )
+    assert resp.status_code == 200, resp.text
+    assert (await _notifications(client, hb))["unread_count"] == 1
+
+    await _read_message(client, hb, room.id, last["id"])
+    assert (await _notifications(client, hb))["unread_count"] == 0
+    # Следующее сообщение уже создаёт новую строку.
     await _send(client, ha, room.id, content="ещё одно")
     data2 = await _notifications(client, hb)
     unread = [n for n in data2["items"] if n["read_at"] is None]
@@ -155,6 +175,54 @@ async def test_thread_reply_notifies_root_author(
     assert b_data["unread_count"] == 0
 
 
+async def test_reading_thread_only_clears_notifications_from_that_thread(
+    client: AsyncClient,
+    make_user: MakeUser,
+    make_room: MakeRoom,
+    add_membership: AddMembership,
+    session: AsyncSession,
+) -> None:
+    reader = await make_user()
+    sender = await make_user()
+    room = await make_room(created_by=reader.id)
+    await add_membership(room.id, reader.id, "owner")
+    await add_membership(room.id, sender.id)
+    hr = await _headers(client, reader)
+    hs = await _headers(client, sender)
+    session.add(Notification(user_id=reader.id, kind="admin", title="Системное"))
+    await session.commit()
+
+    root_one = await _send(client, hr, room.id, content="Первая ветка")
+    root_two = await _send(client, hr, room.id, content="Вторая ветка")
+    other_reply = await _send(
+        client, hs, room.id, content="Другая ветка", reply_to_message_id=root_two["id"]
+    )
+    mention = await _send(client, hs, room.id, content=f"@{reader.username} в общей ленте")
+    reply = await _send(
+        client, hs, room.id, content="Открытый тред", reply_to_message_id=root_one["id"]
+    )
+
+    await _read_message(client, hr, room.id, reply["id"])
+    feed = await _notifications(client, hr)
+    assert feed["unread_count"] == 3
+    unread = {item["message_id"] for item in feed["items"] if item["read_at"] is None}
+    assert unread == {None, other_reply["id"], mention["id"]}
+
+    # Курсор комнаты уже выше упоминания, но чтение общей ленты гасит именно его.
+    await _read_message(client, hr, room.id, mention["id"])
+    feed = await _notifications(client, hr)
+    unread = {item["message_id"]: item for item in feed["items"] if item["read_at"] is None}
+    assert set(unread) == {None, other_reply["id"]}
+    resp = await client.post(
+        "/api/notifications/read", headers=hr,
+        json={"notification_id": unread[other_reply["id"]]["id"], "message_id": other_reply["id"]},
+    )
+    assert resp.status_code == 200, resp.text
+    feed = await _notifications(client, hr)
+    assert feed["unread_count"] == 1
+    assert [item["kind"] for item in feed["items"] if item["read_at"] is None] == ["admin"]
+
+
 async def test_group_top_level_message_creates_no_notification(
     client: AsyncClient,
     make_user: MakeUser,
@@ -174,29 +242,45 @@ async def test_group_top_level_message_creates_no_notification(
     assert await _db_count(session, b.id) == 0
 
 
-async def test_news_post_notifies_participants(
+async def test_news_post_only_notifies_participants_in_its_intake(
     client: AsyncClient,
     make_user: MakeUser,
     session: AsyncSession,
 ) -> None:
     admin = await make_user(role="admin")
-    participant = await make_user()
-
-    # Новостной канал потока участника (ARG-104 — один на intake, не singleton).
+    other_admin = await make_user(role="admin")
+    participant = await make_user(intake_starts_on=date.today() - timedelta(days=3))
+    outsider = await make_user(intake_id=admin.intake_id)
+    observer = await make_user(intake_id=participant.intake_id, is_observer=True)
     news = await ensure_news_channel(session, participant.intake_id)
+    assert news is not None
     await session.commit()
 
-    before = await _db_count(session, participant.id)
-    await _send(client, await _headers(client, admin), news.id, content="Важный пост")
+    post = await _send(
+        client, await _headers(client, admin), news.id, content=f"Важный пост @{outsider.username}"
+    )
 
-    data = await _notifications(client, await _headers(client, participant))
-    news_items = [i for i in data["items"] if i["kind"] == "news"]
-    assert news_items, data
-    assert news_items[0]["actor_id"] == admin.id
-    # Ровно одно новое уведомление участнику.
-    assert await _db_count(session, participant.id) == before + 1
-    # Админ-автор себе не шлёт.
-    assert await _db_count(session, admin.id) == 0
+    headers = await _headers(client, participant)
+    data = await _notifications(client, headers)
+    [item] = data["items"]
+    assert data["unread_count"] == 1
+    assert item["kind"] == "news"
+    assert item["actor_id"] == admin.id
+    for user in (admin, other_admin, outsider, observer):
+        assert await _db_count(session, user.id) == 0
+
+    await _read_message(client, headers, news.id, post["id"])
+    assert (await _notifications(client, headers))["unread_count"] == 0
+
+    # Старые ошибочные строки остаются в БД, но исчезают из ленты и числа непрочитанных.
+    session.add(Notification(
+        user_id=outsider.id, kind="news", room_id=news.id, message_id=post["id"], actor_id=admin.id
+    ))
+    await session.commit()
+    assert await _db_count(session, outsider.id) == 1
+    assert await _notifications(client, await _headers(client, outsider)) == {
+        "items": [], "unread_count": 0,
+    }
 
 
 _ZOOM_TEXT = "Эфир в 20:00\nhttps://us06web.zoom.us/j/86812929090?pwd=Zy533wnP"

@@ -96,7 +96,7 @@ export function NotificationBell() {
   const offlineEmpty = useIsOfflineEmpty({ isLoading, isError, dataUpdatedAt, isEmpty: items.length === 0 })
 
   function onItem(n: NotificationOut) {
-    markRead.mutate(n.id)
+    if (!n.read_at) markRead.mutate(n)
     setOpen(false)
     openTarget(n)
   }

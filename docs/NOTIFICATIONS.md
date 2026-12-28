@@ -14,7 +14,7 @@ In-app notification feed (header bell). Stored in **Postgres** (needs history, s
 | `dm` | direct message to you | set |
 | `reply` | reply in a thread on your message, **or** a quote reply to your message (Telegram-style «ответить», see [MESSAGES.md](MESSAGES.md) «Quotes») | set |
 | `mention` | someone `@`-mentioned you in a message you can see | set |
-| `news` | post in the news channel | set |
+| `news` | post in the news channel for your intake | set |
 | `cabin_granted` | admin opened Cabin access to you (system) | all of room/message/actor NULL |
 | `torch_granted` | admin opened Факел access to you (system) — `torch_unlocked` false→true, see [TORCH.md](TORCH.md) | all of room/message/actor NULL |
 | `admin` | admin broadcast to everyone | room/message/actor NULL; `title`/`body` set (heading + text) |
@@ -26,8 +26,8 @@ In-app notification feed (header bell). Stored in **Postgres** (needs history, s
 
 ## Generation & delivery
 
-- Message-driven kinds are generated in the send transaction (`on_new_message`): recipients = thread-root author (reply) / the other dm participant / everyone (news).
-- **DM burst collapsing.** If the recipient already has an **unread** `dm` notification from the same `actor_id` in the same `room_id`, a new DM message updates that row in place (`message_id`, `created_at`, `group_count += 1`) instead of inserting a new one — several messages sent in a row by the same person show as one bell item ("wrote you N messages"), not N separate ones. `group_count` is 1 for every other kind and resets once the row is read (the next DM after that starts a fresh row). The WS `notification.new` event is still emitted on every message; the frontend upserts by `id` (replaces in place when the id already exists in the cached feed) instead of always prepending.
+- Message-driven kinds are generated in the send transaction (`on_new_message`): recipients = thread-root author (reply) / the other dm participant / participants of the news channel's intake. All notifications originating in a news channel, including replies and mentions, use that intake even when the posting admin belongs to a different intake. Observers and the sender are excluded.
+- **DM burst collapsing.** If the recipient already has an **unread** `dm` notification from the same `actor_id` in the same `room_id`, a new DM message updates that row in place (`message_id`, `created_at`, `group_count += 1`) instead of inserting a new one — several messages sent in a row by the same person show as one bell item ("wrote you N messages"), not N separate ones. `group_count` is 1 for every other kind and resets once the row is read (the next DM after that starts a fresh row). The WS `notification.new` event refreshes the feed from the server so that the bell respects any concurrent read.
 - **Quote reply → `reply`** — a second, lower-priority layer on top of the primary kind (`_quote_recipient`, `setdefault`-merged): if the message carries `quoted_message_id`, the quoted message's author gets `reply` too, unless they already have the primary kind for this message (thread-root author / dm peer / news — never overridden) or quoted themselves. This is why a plain top-level post in a group/channel that quotes someone now DOES notify, even though a plain top-level post normally doesn't (see [MESSAGES.md](MESSAGES.md) «Quotes»).
 - `mention` — parsed from the message body (`@username`, case-insensitive, Telegram-style handle chars). Recipients must have **access to the room** (channel → any user; dm/group → members only — never notify a non-member, IDOR). Additive to the primary kind but **deduped per user**: if a mentioned user is already the reply/quote/dm/news recipient, they get one notification and the higher-priority kind wins (no double-ping). Self-mentions are skipped.
 - `cabin_granted` — `notify_cabin_granted` on the `can_access_cabin` false→true transition (see [CABIN.md](CABIN.md)).
@@ -36,7 +36,7 @@ In-app notification feed (header bell). Stored in **Postgres** (needs history, s
 - `task_comment` — `notify_task_comment` after `POST /api/tasks/submissions/{id}/comments` by an admin. Recipient = submission assignment owner; self-comments, participant comments and observers are skipped. Bell + native push are delivered after commit; the master push switch is respected. Click opens `/tasks/{task_id}`. Review comments on return keep the existing `task_returned` notification without a second ping.
 - `task_returned` — `notify_task_returned` (`services/notifications.py`), called from `POST /api/tasks/assignments/{id}/review` (`action="return"`, see [TASKS.md](TASKS.md) «Review») after `assignment.status = "returned"` is flushed. System kind — room/message/actor NULL, `task_id` set; frontend routes the click to `/tasks/{task_id}` (`useOpenNotification.ts`).
 - `admin` — `broadcast_admin` (one row per user, `title`/`body` set). Endpoint: `POST /api/admin/notifications/broadcast` (admin-only, body `{title, body}`, returns `{recipients}`).
-- Realtime delivery over the personal Redis pub/sub channel `user:{id}` → WS events `notification.new` / `notification.removed` (see [MESSAGES.md](MESSAGES.md)).
+- Realtime delivery over the personal Redis pub/sub channel `user:{id}` → WS events `notification.new` / `notification.read` / `notification.removed` (see [MESSAGES.md](MESSAGES.md)).
 - `preview` (bell item + web-push body, both built by `_preview()`) is always plain text: the `<!--journal:key-->` marker is stripped first, then inline formatting markers (`**`/`*`/`++`, see [MESSAGES.md](MESSAGES.md) "Inline formatting") via `strip_inline_marks()`, then truncated to 120 chars. Mention parsing (`_mentioned_usernames`) runs on the raw `content` beforehand, not the preview — `**@user**` still notifies (`*` isn't a word character, so the mention lookbehind still passes).
 - **Zoom links redacted for the cheapest tariff, `kind == "news"` only (ARG-116).** Same `redact_zoom_links` used for the news feed itself ([MESSAGES.md](MESSAGES.md) "Zoom links hidden…") — a `news`-kind preview is masked when the recipient holds `CHEAP_TARIFF_NAME`. `on_new_message` computes the preview once per message but recipients can differ, so it computes both variants (plain + redacted) plus the set of cheap-tariff recipients (`cheap_tariff_user_ids`, `app/services/visibility.py`) up front and picks per-row before building `NotificationOut`/the push payload — the live WS `notification.new` and native push both carry the recipient-correct text. `GET /api/notifications` and the dashboard's `news_preview` (`api/dashboard.py::_news_preview`) redact the same way at read time, keyed off the *viewer's* tariff, not the row's.
 
@@ -44,17 +44,19 @@ In-app notification feed (header bell). Stored in **Postgres** (needs history, s
 
 `GET /api/notifications` never returns the full history: it's unread notifications
 plus read ones whose `read_at` is within the last 48h (`READ_FEED_RETENTION` in
-`app/api/notifications.py`). Older read notifications drop out of the feed — this is a
-display-time filter, not deletion; the rows stay in Postgres untouched (no cleanup job,
-no soft-archive column). `unread_count` and `POST /api/notifications/read` are unaffected
-— they operate on `read_at`, not on what the feed returns. The dashboard "Уведомления"
-card (`GET /api/dashboard`) calls the same `list_notifications`, so it inherits this
-window automatically. There is no "load older" UI — the `before` cursor param exists for
-future pagination but isn't wired into the frontend today.
+`app/services/notifications.py`). Older read notifications remain in Postgres.
+Legacy notifications from a different intake's news channel are excluded from
+the feed and the unread count. The dashboard uses the same feed and count.
+
+`POST /api/rooms/{room_id}/read` marks linked notifications through the requested
+message in the same room and thread. The main feed marks only top-level messages.
+A DM burst stays unread until its latest message is read. System notifications
+keep their existing state. The personal WS event `notification.read` refreshes
+the bell and dashboard when this updates any notifications.
 
 ## Endpoints
 
-- `GET /api/notifications` — feed. `POST /api/notifications/read` — mark read.
+- `GET /api/notifications` returns the feed. `POST /api/notifications/read` marks all visible notifications, marks through an `up_to_id` cursor, or marks one item by `notification_id`. The bell also passes the item's `message_id` for a single message notification to leave a newer DM burst unread.
 - `GET /api/admin/notifications/prefs` (admin-only) — per-user overview: resolved notification toggles (`push_enabled` + `dm`/`reply`/`news`/`admin`) + active push-subscription count. Powers the admin "у кого включены" view.
 - Indexes: `(user_id, id)` feed; partial `WHERE read_at IS NULL` unread count.
 
