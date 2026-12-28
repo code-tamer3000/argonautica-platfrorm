@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { useDashboard } from '../../api/dashboard'
 import { useMyDynamics } from '../../api/dynamics'
 import { useExpeditionLocks } from '../../api/expedition'
+import { useMarkNotificationsRead } from '../../api/notifications'
 import { useRooms } from '../../api/rooms'
 import { Card } from '../../components/Card'
 import { EmptyState } from '../../components/EmptyState'
@@ -11,6 +12,7 @@ import { IconFlame } from '../../components/icons'
 import { Spinner } from '../../components/Spinner'
 import { useIsOfflineEmpty, useIsOfflineFailure } from '../../hooks/useOfflineEmpty'
 import { notificationText } from '../app/notificationText'
+import { useNotificationPath } from '../app/useOpenNotification'
 import { useAuth } from '../auth/AuthContext'
 import type { Element } from '../../lib/types'
 import { plural } from '../../lib/format'
@@ -26,6 +28,8 @@ const fmtTime = (iso: string) => format(new Date(iso), 'HH:mm')
 
 export function DashboardScreen() {
   const { user } = useAuth()
+  const notificationPath = useNotificationPath()
+  const markRead = useMarkNotificationsRead()
   const { data, isLoading, isError, dataUpdatedAt, error } = useDashboard()
   const dashboardOfflineFailure = useIsOfflineFailure(error)
   const { data: locks } = useExpeditionLocks()
@@ -248,14 +252,27 @@ export function DashboardScreen() {
               <div className={styles.list}>
                 {data.notifications.map((n) => {
                   const { title, action, preview } = notificationText(n)
-                  return (
-                    <div key={n.id} className={styles.item}>
+                  const path = notificationPath(n)
+                  const content = (
+                    <>
                       <span className={styles.itemWhen}>{fmtTime(n.created_at)}</span>
                       <span className={styles.itemBody}>
                         <span className={styles.itemTitle}>{[title, action].filter(Boolean).join(' ')}</span>
                         <span className={styles.itemMeta}>{preview}</span>
                       </span>
-                    </div>
+                    </>
+                  )
+                  return path ? (
+                    <Link
+                      key={n.id}
+                      to={path}
+                      className={`${styles.item} ${styles.notificationLink}`}
+                      onClick={() => { if (!n.read_at) markRead.mutate(n) }}
+                    >
+                      {content}
+                    </Link>
+                  ) : (
+                    <div key={n.id} className={styles.item}>{content}</div>
                   )
                 })}
               </div>
