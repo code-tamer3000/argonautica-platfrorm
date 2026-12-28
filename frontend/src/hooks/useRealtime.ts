@@ -25,6 +25,7 @@ import { threadKey } from '../api/threads'
 import { useUsersMap } from '../api/users'
 import { useAuth } from '../features/auth/AuthContext'
 import { isRoomInIntake } from '../features/chat/util'
+import { newsNotificationLabel } from '../features/app/newsNotification'
 import { useNotificationIntake } from '../features/app/useNotificationIntake'
 import { useOpenNotification } from '../features/app/useOpenNotification'
 import { http } from '../lib/apiClient'
@@ -144,6 +145,7 @@ export function useRealtime(): void {
   }, [user, setOnline])
 
   useEffect(() => {
+    const shownNotifications = new Map<number, number>()
     return wsClient.on((e: WsEvent) => {
       const me = meRef.current
       switch (e.type) {
@@ -225,9 +227,19 @@ export function useRealtime(): void {
           const inScope = n.room_id == null || (isAdminRef.current && scope == null) ||
             (room != null && isRoomInIntake(room, scope, me, adminUsersRef.current))
           if (inScope && (n.room_id == null || n.room_id !== activeRoomId)) {
+            if ((shownNotifications.get(n.id) ?? 0) >= n.group_count) break
+            shownNotifications.delete(n.id)
+            shownNotifications.set(n.id, n.group_count)
+            if (shownNotifications.size > 200) {
+              const oldest = shownNotifications.keys().next().value
+              if (oldest != null) shownNotifications.delete(oldest)
+            }
             notify({
+              notificationId: n.id,
               title: n.actor_name ?? n.title ?? 'Уведомление',
-              text: n.preview ?? NOTIF_FALLBACK[n.kind],
+              text: n.kind === 'news'
+                ? newsNotificationLabel(n)
+                : n.preview ?? NOTIF_FALLBACK[n.kind],
               avatarName: n.actor_name ?? undefined,
               avatarUrl: n.actor_id != null ? usersRef.current.get(n.actor_id)?.avatar_url ?? null : null,
               onClick: () => openRef.current(n),

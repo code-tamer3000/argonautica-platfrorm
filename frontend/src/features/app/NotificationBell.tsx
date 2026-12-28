@@ -5,15 +5,16 @@ import { Avatar } from '../../components/Avatar'
 import { EmptyState } from '../../components/EmptyState'
 import { IconAlert, IconBell, IconCheck, IconFlame } from '../../components/icons'
 import { useIsOfflineEmpty } from '../../hooks/useOfflineEmpty'
-import { plural, timeHM } from '../../lib/format'
+import { timeHM } from '../../lib/format'
 import type { NotificationKind, NotificationOut } from '../../lib/types'
+import { newsNotificationLabel } from './newsNotification'
 import { useOpenNotification } from './useOpenNotification'
 import styles from './notifications.module.css'
 
 const KIND_LABEL: Record<NotificationKind, string> = {
   dm: 'написал(а) вам',
   reply: 'ответил(а) на ваше сообщение',
-  news: 'новый пост в новостях',
+  news: '',
   mention: 'упомянул(а) вас',
   cabin_granted: '',
   admin: '',
@@ -45,9 +46,7 @@ function kindLabel(n: NotificationOut): string {
   if (n.kind === 'dm' && n.group_count > 1) {
     return `написал(а) вам ${n.group_count} ${messagesWord(n.group_count)}`
   }
-  if (n.kind === 'news' && n.group_count > 1) {
-    return `${n.group_count} ${plural(n.group_count, ['новый пост', 'новых поста', 'новых постов'])}`
-  }
+  if (n.kind === 'news') return newsNotificationLabel(n)
   if (n.kind === 'survey_submitted') {
     return n.group_count > 1 ? `${n.group_count} ${surveysWord(n.group_count)}` : 'сдал(а) анкету'
   }
@@ -133,9 +132,7 @@ export function NotificationBell() {
             )}
             {items.map((n) => {
               const system = n.actor_id == null
-              const title = n.kind === 'news' && n.group_count > 1
-                ? 'Новости'
-                : system
+              const title = system
                 ? n.kind === 'admin'
                   ? (n.title ?? 'Администрация')
                   : (SYSTEM_TITLE[n.kind] ?? 'Система')
