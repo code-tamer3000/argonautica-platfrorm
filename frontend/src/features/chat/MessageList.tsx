@@ -1,4 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import type { UnreadMessage } from '../../api/messages'
+import { toast } from '../../stores/toast'
 import { IconChevronDown } from '../../components/icons'
 import { Spinner } from '../../components/Spinner'
 import { dayLabel, sameDay } from '../../lib/format'
@@ -6,6 +8,7 @@ import type { MessageOut, PublicUserOut, QuotedMessageOut } from '../../lib/type
 import { InlineThread } from './InlineThread'
 import { MessageItem } from './MessageItem'
 import { useSwipeToReply } from './useSwipeToReply'
+import { useViewportReads } from './useViewportReads'
 import styles from './chat.module.css'
 
 export interface MessageListHandle {
@@ -46,7 +49,8 @@ interface Props {
   // Клик по плашке цитаты внутри сообщения → скролл/подсветка оригинала.
   onQuoteJump?: (quote: QuotedMessageOut) => void
   onOpenMenu?: (msg: MessageOut, anchor: DOMRect) => void
-  onAtBottomChange?: (isBottom: boolean) => void
+  onOpenThread: (rootId: number) => void
+  historyError: boolean
   // Пользователь поехал вверх по ленте (читает историю) → true; вернулся к низу → false.
   // ChatPane по этому флагу прячет виджет отписки, чтобы он не закрывал чужие сообщения.
   onScrolledUpChange?: (scrolledUp: boolean) => void
@@ -59,11 +63,14 @@ interface Props {
 export const MessageList = forwardRef<MessageListHandle, Props>(function MessageList(
   { roomId, messages, hasMore, loadMore, loading, users, selectedMsgId, highlightedMsgId,
     expandedThreadId, canPin, readOnlyAfterGraduation, isNews, markdown, onToggleThread, onForward,
-    onQuote, onQuoteJump, onOpenMenu, onAtBottomChange, onScrolledUpChange,
+    onQuote, onQuoteJump, onOpenMenu, onOpenThread, historyError, onScrolledUpChange,
     onSwipeReply, swipeEnabled = true },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const { above, threads, ready, unavailable } = useViewportReads(roomId, containerRef)
+  const [jump, setJump] = useState<UnreadMessage | null>(null)
+  const [replyTarget, setReplyTarget] = useState<UnreadMessage | null>(null)
   const atBottom = useRef(true)
   // Кнопка «вниз»: показываем, когда лента уехала вверх больше чем на экран.
   const [showScrollDown, setShowScrollDown] = useState(false)
@@ -158,10 +165,7 @@ export const MessageList = forwardRef<MessageListHandle, Props>(function Message
     const el = containerRef.current
     if (!el) return
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight
-    const wasAtBottom = atBottom.current
     atBottom.current = dist < 80
-    if (!wasAtBottom && atBottom.current) onAtBottomChange?.(true)
-    else if (wasAtBottom && !atBottom.current) onAtBottomChange?.(false)
     // Вверх — от первого же заметного движения; обратно — только когда вернулись к низу.
     if (el.scrollTop < lastScrollTop.current - 8) setScrolledUp(true)
     else if (dist < 40) setScrolledUp(false)
@@ -169,6 +173,31 @@ export const MessageList = forwardRef<MessageListHandle, Props>(function Message
     setShowScrollDown(dist > el.clientHeight)
     if (el.scrollTop < 60 && hasMore && !loading) loadMore()
   }
+
+  useEffect(() => {
+    if (!jump || loading) return
+    const rootId = jump.thread_root_id ?? jump.id
+    const root = containerRef.current?.querySelector(`[data-feed-id="${rootId}"]`)
+    if (root) {
+      atBottom.current = false
+      if (jump.thread_root_id != null) {
+        setReplyTarget(jump)
+        onOpenThread(rootId)
+      } else {
+        root.scrollIntoView({ block: 'center' })
+      }
+      setJump(null)
+    } else if (hasMore && !historyError) {
+      loadMore()
+    } else {
+      toast('Не удалось загрузить сообщение', 'error')
+      setJump(null)
+    }
+  }, [jump, messages, loading, loadMore, hasMore, historyError, onOpenThread])
+
+  useEffect(() => {
+    if (expandedThreadId == null) setReplyTarget(null)
+  }, [expandedThreadId])
 
   function scrollDown() {
     const el = containerRef.current
@@ -182,6 +211,13 @@ export const MessageList = forwardRef<MessageListHandle, Props>(function Message
       ref={containerRef}
       onScroll={onScroll}
     >
+      {above.length > 0 && (
+        <div className={styles.unreadDock}>
+          <button type="button" disabled={!!jump} onClick={() => { atBottom.current = false; setJump(above[0]) }}>
+            ↑ {above.length} новых
+          </button>
+        </div>
+      )}
       {loading && (
         <div className="center" style={{ padding: 8 }}>
           <Spinner size={18} />
@@ -193,7 +229,7 @@ export const MessageList = forwardRef<MessageListHandle, Props>(function Message
         const continuation = !showDay && !!prev && prev.sender_id === m.sender_id
         const isNew = initialMaxId.current !== null && m.id > initialMaxId.current
         return (
-          <div key={m.id} data-msg-id={m.id} className={isNew ? styles.msgEnter : undefined}>
+          <div key={m.id} data-feed-id={m.id} className={isNew ? styles.msgEnter : undefined}>
             {showDay && (
               <div className={styles.daySep}>
                 <span>{dayLabel(m.created_at)}</span>
@@ -201,6 +237,7 @@ export const MessageList = forwardRef<MessageListHandle, Props>(function Message
             )}
             <MessageItem
               msg={m}
+              unreadReplyCount={ready ? threads.get(m.id)?.length ?? 0 : m.unread_reply_count}
               continuation={continuation}
               markdown={markdown}
               author={users.get(m.sender_id)}
@@ -216,8 +253,10 @@ export const MessageList = forwardRef<MessageListHandle, Props>(function Message
               readOnlyAfterGraduation={readOnlyAfterGraduation}
               isNews={isNews}
             />
-            {expandedThreadId === m.id && (
+            {expandedThreadId === m.id && (ready || unavailable || !navigator.onLine) && (
               <InlineThread
+                key={replyTarget?.thread_root_id === m.id ? replyTarget.id : 'boundary'}
+                initialReplyId={replyTarget?.thread_root_id === m.id ? replyTarget.id : threads.get(m.id)?.[0].id}
                 roomId={roomId}
                 rootId={m.id}
                 canPin={canPin}

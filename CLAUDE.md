@@ -42,7 +42,7 @@ Hard rules:
 - Threads: flat, single level, via `thread_root_id`. A reply always points at the root, never at another reply.
 - Channels: implicit access — NO `room_members` rows for regular channel members (lazy, only to store read state). Writes to channels: admins only.
 - Deletion: soft delete everywhere (`deleted_at`). Exception: Cabin entries are hard-deleted.
-- Read receipts: `last_read_message_id` per member, no per-message table.
+- Read receipts: legacy member cursor plus visible ID ranges per user and room (docs/MESSAGES.md).
 - Auth: JWT (stateless access + Redis-whitelisted refresh). Users are admin-provisioned (TG username + one-time password), no self-signup.
 - Media: MinIO presigned URLs; uploads/downloads bypass FastAPI (only image-thumbnail generation reads bytes server-side).
 - Realtime: Redis pub/sub. Ephemeral state (typing, presence, sessions, rate-limit, bot state) lives ONLY in Redis, never Postgres.
