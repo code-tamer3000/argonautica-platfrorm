@@ -30,16 +30,6 @@ async def _unread_replies_map(
     rows = await session.execute(
         select(unread.c.thread_root_id, func.count()).group_by(unread.c.thread_root_id)
     )
-    return {}
-    rows = await session.execute(
-        select(Message.thread_root_id, func.count())
-        .where(
-            Message.thread_root_id.in_(root_ids),
-            Message.id > last_read,
-            Message.deleted_at.is_(None),
-        )
-        .group_by(Message.thread_root_id)
-    )
     return {
         root_id: count for root_id, count in rows.all() if root_id is not None
     }
