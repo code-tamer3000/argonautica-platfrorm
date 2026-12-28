@@ -27,7 +27,8 @@ In-app notification feed (header bell). Stored in **Postgres** (needs history, s
 ## Generation & delivery
 
 - Message-driven kinds are generated in the send transaction (`on_new_message`): recipients = thread-root author (reply) / the other dm participant / participants of the news channel's intake. All notifications originating in a news channel, including replies and mentions, use that intake even when the posting admin belongs to a different intake. Observers and the sender are excluded.
-- **DM burst collapsing.** If the recipient already has an **unread** `dm` notification from the same `actor_id` in the same `room_id`, a new DM message updates that row in place (`message_id`, `created_at`, `group_count += 1`) instead of inserting a new one — several messages sent in a row by the same person show as one bell item ("wrote you N messages"), not N separate ones. `group_count` is 1 for every other kind and resets once the row is read (the next DM after that starts a fresh row). The WS `notification.new` event refreshes the feed from the server so that the bell respects any concurrent read.
+- **DM burst collapsing.** If the recipient already has an **unread** `dm` notification from the same `actor_id` in the same `room_id`, a new DM message updates that row in place (`message_id`, `created_at`, `group_count += 1`) instead of inserting a new one — several messages sent in a row by the same person show as one bell item ("wrote you N messages"), not N separate ones. The next DM after the group is read starts a fresh row. The WS `notification.new` event refreshes the feed from the server so that the bell respects any concurrent read.
+- **News grouping.** Each recipient gets one unread notification per news channel for new posts, including posts published by different admins. The item shows the number of posts and previews the latest one. Reading the latest post clears the group. The next post starts a fresh item.
 - **Quote reply → `reply`** — a second, lower-priority layer on top of the primary kind (`_quote_recipient`, `setdefault`-merged): if the message carries `quoted_message_id`, the quoted message's author gets `reply` too, unless they already have the primary kind for this message (thread-root author / dm peer / news — never overridden) or quoted themselves. This is why a plain top-level post in a group/channel that quotes someone now DOES notify, even though a plain top-level post normally doesn't (see [MESSAGES.md](MESSAGES.md) «Quotes»).
 - `mention` — parsed from the message body (`@username`, case-insensitive, Telegram-style handle chars). Recipients must have **access to the room** (channel → any user; dm/group → members only — never notify a non-member, IDOR). Additive to the primary kind but **deduped per user**: if a mentioned user is already the reply/quote/dm/news recipient, they get one notification and the higher-priority kind wins (no double-ping). Self-mentions are skipped.
 - `cabin_granted` — `notify_cabin_granted` on the `can_access_cabin` false→true transition (see [CABIN.md](CABIN.md)).
@@ -55,7 +56,7 @@ The dashboard and bell use the same scope and count.
 
 `POST /api/rooms/{room_id}/read` marks linked notifications through the requested
 message in the same room and thread. The main feed marks only top-level messages.
-A DM burst stays unread until its latest message is read. System notifications
+A DM or news group stays unread until its latest message is read. System notifications
 keep their existing state. The personal WS event `notification.read` refreshes
 the bell and dashboard when this updates any notifications.
 

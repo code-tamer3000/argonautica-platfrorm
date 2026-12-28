@@ -371,32 +371,40 @@ async def on_new_message(
             cheap_tariff_uids = await cheap_tariff_user_ids(
                 session, [uid for uid, k in kind_by_uid.items() if k == "news"]
             )
-        # DM-бёрст: если собеседнику уже лежит непрочитанное dm-уведомление от того же
-        # автора в той же комнате, схлопываем в него (message_id/created_at/счётчик
-        # обновляются) вместо новой строки — иначе «написал 5 раз подряд» даёт 5
-        # отдельных уведомлений в колокольчике вместо одного «5 сообщений».
-        dm_uids = [uid for uid, k in kind_by_uid.items() if k == "dm"]
-        existing_dm_by_uid: dict[int, Notification] = {}
-        if dm_uids:
-            existing_dm_rows = (
-                await session.execute(
-                    select(Notification).where(
-                        Notification.user_id.in_(dm_uids),
-                        Notification.kind == "dm",
-                        Notification.actor_id == sender.id,
-                        Notification.room_id == message.room_id,
-                        Notification.read_at.is_(None),
-                    )
-                    .with_for_update()
+        # Личка группируется по автору, новости — по каналу независимо от автора.
+        dm_uids = [uid for uid, kind in kind_by_uid.items() if kind == "dm"]
+        news_uids = [uid for uid, kind in kind_by_uid.items() if kind == "news"]
+        existing_by_uid: dict[int, Notification] = {}
+        if dm_uids or news_uids:
+            existing_rows = await session.scalars(
+                select(Notification)
+                .where(
+                    Notification.room_id == message.room_id,
+                    Notification.read_at.is_(None),
+                    or_(
+                        and_(
+                            Notification.kind == "dm",
+                            Notification.user_id.in_(dm_uids),
+                            Notification.actor_id == sender.id,
+                        ),
+                        and_(
+                            Notification.kind == "news",
+                            Notification.user_id.in_(news_uids),
+                        ),
+                    ),
                 )
-            ).scalars().all()
-            existing_dm_by_uid = {row.user_id: row for row in existing_dm_rows}
+                .order_by(Notification.id)
+                .with_for_update()
+            )
+            # В старых данных может быть несколько непрочитанных строк одного канала.
+            existing_by_uid = {row.user_id: row for row in existing_rows}
 
         new_rows: list[Notification] = []
         updated_rows: list[Notification] = []
         for uid, row_kind in kind_by_uid.items():
-            existing = existing_dm_by_uid.get(uid)
+            existing = existing_by_uid.get(uid)
             if existing is not None:
+                existing.actor_id = sender.id
                 existing.message_id = message.id
                 existing.group_count += 1
                 existing.created_at = func.now()

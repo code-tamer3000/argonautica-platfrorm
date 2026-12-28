@@ -283,6 +283,44 @@ async def test_news_post_only_notifies_participants_in_its_intake(
     }
 
 
+async def test_unread_news_posts_from_different_authors_share_one_notification(
+    client: AsyncClient,
+    make_user: MakeUser,
+    session: AsyncSession,
+) -> None:
+    first_admin = await make_user(role="admin")
+    second_admin = await make_user(role="admin")
+    participant = await make_user(intake_starts_on=date.today() - timedelta(days=6))
+    news = await ensure_news_channel(session, participant.intake_id)
+    assert news is not None
+    await session.commit()
+    first_headers = await _headers(client, first_admin)
+    second_headers = await _headers(client, second_admin)
+    participant_headers = await _headers(client, participant)
+
+    first = await _send(client, first_headers, news.id, content="Первый анонс")
+    await _send(client, first_headers, news.id, content="Второй анонс")
+    third = await _send(client, second_headers, news.id, content="Третий анонс")
+    feed = await _notifications(client, participant_headers)
+    [group] = feed["items"]
+    assert feed["unread_count"] == 1
+    assert group["group_count"] == 3
+    assert group["message_id"] == third["id"]
+    assert group["actor_id"] == second_admin.id
+    assert group["preview"] == "Третий анонс"
+
+    await _read_message(client, participant_headers, news.id, first["id"])
+    assert (await _notifications(client, participant_headers))["unread_count"] == 1
+    await _read_message(client, participant_headers, news.id, third["id"])
+    assert (await _notifications(client, participant_headers))["unread_count"] == 0
+
+    await _send(client, first_headers, news.id, content="Новый анонс")
+    feed = await _notifications(client, participant_headers)
+    [new_group] = [item for item in feed["items"] if item["read_at"] is None]
+    assert new_group["id"] != group["id"]
+    assert new_group["group_count"] == 1
+
+
 async def test_admin_notification_filter_uses_selected_intake_and_preserves_other_unread(
     client: AsyncClient,
     make_user: MakeUser,
