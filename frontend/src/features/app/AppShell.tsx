@@ -147,9 +147,10 @@ function Shell() {
           </span>
           {accessCtx.isAdmin && <ExpeditionSelect header />}
         </span>
-        <div className={styles.spacer} />
-        {!isObserver && <NotificationBell />}
-        <ProfileMenu />
+        <div className={styles.headerActions}>
+          {!isObserver && <NotificationBell />}
+          <ProfileMenu />
+        </div>
       </header>
       <ConnectionBanner />
       <div className={styles.body}>

@@ -4,7 +4,7 @@ import { useAdminIntakes } from '../../api/admin'
 import { expeditionRevision, http, isNetworkError, setExpeditionRevision } from '../../lib/apiClient'
 import { restoreQueryCache } from '../../lib/queryPersist'
 import { useAuth } from '../auth/AuthContext'
-import { intakeLabel, intakeTitle } from '../../lib/intakes'
+import { compactIntakeLabel, intakeLabel, intakeTitle } from '../../lib/intakes'
 import { toast } from '../../stores/toast'
 import { useUiStore } from '../../stores/ui'
 import styles from './appshell.module.css'
@@ -95,11 +95,11 @@ export function ExpeditionSelect({ id, className, header }: {
   }
   const current = intakes?.find((i) => i.id === selected)
   return <>
-    {header && <span className={styles.currentExpedition}>{current ? intakeTitle(current) : selected === null ? 'Все экспедиции' : 'Загрузка…'} ▾</span>}
+    {header && <span className={styles.currentExpedition}>{current ? (current.name?.trim() || intakeTitle(current)) : selected === null ? 'Все экспедиции' : 'Загрузка…'} ▾</span>}
     <select id={id} aria-label="Текущая экспедиция" className={header ? styles.headerSelect : className}
       disabled={!intakes || busy} value={selected ?? 'all'} onChange={(e) => void change(e.target.value)}>
       <option value="all">Все экспедиции</option>
-      {intakes?.map((intake) => <option key={intake.id} value={intake.id}>{intakeLabel(intake)}</option>)}
+      {intakes?.map((intake) => <option key={intake.id} value={intake.id}>{header ? compactIntakeLabel(intake) : intakeLabel(intake)}</option>)}
     </select>
   </>
 }

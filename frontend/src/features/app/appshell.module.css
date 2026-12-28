@@ -4,9 +4,10 @@
 
 .topbar {
   position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-4);
+  column-gap: var(--space-4);
   padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--color-frame-deep);
   background: var(--bg-surface);
@@ -14,9 +15,12 @@
 
 .brand {
   position: relative;
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: 1 / span 2;
+  align-items: center;
+  justify-self: start;
+  max-width: 100%;
   min-width: 0;
 }
 .brandLine {
@@ -57,7 +61,13 @@
   .brandStar { animation: none; opacity: 0.9; }
 }
 
-.spacer { flex: 1; }
+.headerActions {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: inherit;
+}
 
 .body        { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .sidenav     { position: relative; width: 200px; padding: var(--space-3) 0; border-right: 1px solid var(--divider); display: flex; flex-direction: column; gap: 2px; background: var(--bg-surface); flex-shrink: 0; }
@@ -115,7 +125,7 @@
 
 /* ───────────────────── Мобила: нижний таб-бар ───────────────────── */
 @media (max-width: 768px) {
-  .topbar { padding: var(--space-2) var(--space-4); gap: var(--space-2); }
+  .topbar { padding: var(--space-2) var(--space-4); column-gap: var(--space-2); }
 
   /* Боковую навигацию превращаем в нижний фикс-бар */
   .sidenav {
@@ -384,4 +394,8 @@
   font-size: var(--text-ui);
 }
 .headerSelect { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.brand:focus-within { outline: 2px solid currentColor; outline-offset: 3px; }
+.headerSelect { -webkit-tap-highlight-color: transparent; }
+.brand:has(.headerSelect:focus-visible) .wordmark {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}

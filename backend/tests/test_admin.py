@@ -19,6 +19,8 @@ _ADMIN_OPERATIONS = (
     ("patch", "/intakes/{intake_id}/torch", "update_intake_torch", "200"),
     ("get", "/intakes/{intake_id}/stages", "get_intake_stages", "200"),
     ("put", "/intakes/{intake_id}/stages", "set_intake_stages", "200"),
+    ("get", "/expedition-context", "get_context", "200"),
+    ("put", "/expedition-context", "switch_context", "200"),
     ("get", "/expedition/locks/{element}", "list_expedition_locks", "200"),
     ("get", "/plans", "list_plans", "200"),
     ("post", "/plans", "create_plan", "201"),

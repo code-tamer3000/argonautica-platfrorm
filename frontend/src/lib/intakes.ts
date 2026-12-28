@@ -45,3 +45,13 @@ export function intakeLabel(intake: IntakeLabelFields & { ends_on: string }): st
     ? `${title} — ${intakeDate(intake.starts_on)} – ${end}`
     : `${title} – ${end}`
 }
+
+export function compactIntakeLabel(intake: IntakeLabelFields & { ends_on: string }): string {
+  const format = (iso: string, year: boolean) => {
+    const [y, m, d] = iso.split('-')
+    return year ? `${d}.${m}.${y.slice(-2)}` : `${d}.${m}`
+  }
+  const differentYears = intake.starts_on.slice(0, 4) !== intake.ends_on.slice(0, 4)
+  const dates = `${format(intake.starts_on, differentYears)}–${format(intake.ends_on, true)}`
+  return intake.name?.trim() ? `${intake.name.trim()} · ${dates}` : dates
+}
