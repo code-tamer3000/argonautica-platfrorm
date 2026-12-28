@@ -8,6 +8,7 @@ import {
   replaceMessage,
   updateAttachment,
 } from '../api/cache'
+import { useAdminUsersMap } from '../api/admin'
 import { argonautsKey } from '../api/argonauts'
 import { dashboardKey } from '../api/dashboard'
 import { journalStructureKey } from '../api/journal'
@@ -23,11 +24,13 @@ import {
 import { threadKey } from '../api/threads'
 import { useUsersMap } from '../api/users'
 import { useAuth } from '../features/auth/AuthContext'
+import { isRoomInIntake } from '../features/chat/util'
+import { useNotificationIntake } from '../features/app/useNotificationIntake'
 import { useOpenNotification } from '../features/app/useOpenNotification'
 import { http } from '../lib/apiClient'
 import { hasPending as outboxHasPending } from '../lib/outbox'
 import { wsClient } from '../lib/wsClient'
-import type { NotificationKind, NotificationListOut, RoomOut, WsEvent } from '../lib/types'
+import type { NotificationKind, RoomOut, WsEvent } from '../lib/types'
 import { notify } from '../stores/toast'
 import { useUiStore } from '../stores/ui'
 
@@ -75,6 +78,10 @@ export function useRealtime(): void {
   const setDmPeer = useUiStore((s) => s.setDmPeer)
   const usersMap = useUsersMap()
   const openNotification = useOpenNotification()
+  const notificationIntake = useNotificationIntake()
+  const adminUsers = useAdminUsersMap(notificationIntake != null)
+  const adminUsersRef = useRef(adminUsers)
+  adminUsersRef.current = adminUsers
   const meRef = useRef(user?.id ?? -1)
   meRef.current = user?.id ?? -1
   // Админ не выполняет задачи — ему не шлём тост-уведомления по задачам.
@@ -119,6 +126,8 @@ export function useRealtime(): void {
     return wsClient.onConnect(() => {
       subscribed.current.clear()
       void qc.invalidateQueries({ queryKey: roomsKey })
+      void qc.invalidateQueries({ queryKey: notificationsKey })
+      void qc.invalidateQueries({ queryKey: dashboardKey })
       // Догнать сообщения, пришедшие пока сокет был оборван: рефетчим ленту
       // открытой комнаты (остальные освежатся при открытии — они и так stale).
       const active = useUiStore.getState().activeRoomId
@@ -207,25 +216,15 @@ export function useRealtime(): void {
           break
         case 'notification.new': {
           const n = e.notification
-          // Сообщение могло быть прочитано параллельно с доставкой события.
-          // Актуальные статус, группировку и счётчик берём с сервера.
-          if (n.message_id != null) {
-            void qc.invalidateQueries({ queryKey: notificationsKey })
-          } else {
-            qc.setQueryData<NotificationListOut>(notificationsKey, (old) => {
-              if (!old) return { items: [n], unread_count: 1 }
-              const existingIdx = old.items.findIndex((it) => it.id === n.id)
-              if (existingIdx !== -1) {
-                const items = [...old.items]
-                items[existingIdx] = n
-                return { ...old, items }
-              }
-              return { items: [n, ...old.items].slice(0, 50), unread_count: old.unread_count + 1 }
-            })
-          }
-          // Всплывающий тост — только если пользователь не смотрит эту комнату сейчас
-          // (иначе он и так видит сообщение — дублировать не нужно).
-          if (n.room_id !== useUiStore.getState().activeRoomId) {
+          // Статус и фильтр выбранной экспедиции вычисляет сервер.
+          void qc.invalidateQueries({ queryKey: notificationsKey })
+          void qc.invalidateQueries({ queryKey: dashboardKey })
+          const { activeRoomId, adminCurrentIntakeId } = useUiStore.getState()
+          const scope = isAdminRef.current ? adminCurrentIntakeId : null
+          const room = qc.getQueryData<RoomOut[]>(roomsKey)?.find((r) => r.id === n.room_id)
+          const inScope = n.room_id == null || (isAdminRef.current && scope == null) ||
+            (room != null && isRoomInIntake(room, scope, me, adminUsersRef.current))
+          if (inScope && (n.room_id == null || n.room_id !== activeRoomId)) {
             notify({
               title: n.actor_name ?? n.title ?? 'Уведомление',
               text: n.preview ?? NOTIF_FALLBACK[n.kind],
@@ -234,29 +233,13 @@ export function useRealtime(): void {
               onClick: () => openRef.current(n),
             })
           }
-          qc.invalidateQueries({ queryKey: dashboardKey })
           break
         }
         case 'notification.read':
+        case 'notification.removed':
           void qc.invalidateQueries({ queryKey: notificationsKey })
           void qc.invalidateQueries({ queryKey: dashboardKey })
           break
-        case 'notification.removed': {
-          // Сервер снял уведомление (напр. админ зачёл день дневника) — убрать из
-          // колокольчика и, если оно было непрочитанным, уменьшить счётчик бейджа.
-          qc.setQueryData<NotificationListOut>(notificationsKey, (old) => {
-            if (!old) return old
-            const present = old.items.some((it) => it.id === e.notification_id)
-            return {
-              items: old.items.filter((it) => it.id !== e.notification_id),
-              unread_count:
-                present && e.was_unread
-                  ? Math.max(0, old.unread_count - 1)
-                  : old.unread_count,
-            }
-          })
-          break
-        }
         case 'room.created':
           // Комнату завёл сервер (узел потока) — подтянуть её в список чатов.
           qc.invalidateQueries({ queryKey: roomsKey })

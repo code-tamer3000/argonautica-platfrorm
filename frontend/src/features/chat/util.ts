@@ -67,19 +67,23 @@ export function canPostTopLevel(room: RoomOut, user: UserOut | null | undefined)
   return true
 }
 
-export function isDiaryChannelVisible(
+export function isRoomInIntake(
   room: RoomOut,
   selectedIntakeId: number | null,
   viewerId: number | undefined,
   owners: ReadonlyMap<number, { intake_id: number | null }>,
 ): boolean {
-  if (room.type !== 'channel' || room.is_news) return false
   if (selectedIntakeId == null) return true
+  if (room.is_news) return room.intake_id === selectedIntakeId
+  if (room.torch_scope) return true
   // Собственный дневник закреплён во всех потоках. Для остальных дневников
   // поток берём у владельца, а для обычного канала — у комнаты.
-  if (room.is_personal && room.created_by === viewerId) return true
-  const intakeId = room.is_personal ? owners.get(room.created_by)?.intake_id : room.intake_id
-  return intakeId == null || intakeId === selectedIntakeId
+  if (room.is_personal) {
+    if (room.created_by === viewerId) return true
+    const owner = owners.get(room.created_by)
+    return owner != null && (owner.intake_id == null || owner.intake_id === selectedIntakeId)
+  }
+  return room.intake_id == null || room.intake_id === selectedIntakeId
 }
 
 export interface DiaryPlanGroup {

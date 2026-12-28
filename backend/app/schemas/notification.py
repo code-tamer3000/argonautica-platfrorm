@@ -49,3 +49,4 @@ class MarkReadRequest(BaseModel):
     up_to_id: int | None = None
     notification_id: int | None = None
     message_id: int | None = None
+    all_visible: bool = False

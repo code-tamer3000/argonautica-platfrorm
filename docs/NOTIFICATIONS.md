@@ -46,7 +46,12 @@ In-app notification feed (header bell). Stored in **Postgres** (needs history, s
 plus read ones whose `read_at` is within the last 48h (`READ_FEED_RETENTION` in
 `app/services/notifications.py`). Older read notifications remain in Postgres.
 Legacy notifications from a different intake's news channel are excluded from
-the feed and the unread count. The dashboard uses the same feed and count.
+the feed and the unread count. Room-based notifications are scoped to the
+participant's intake or the intake selected by an admin. For personal diaries,
+the scope comes from the owner. Shared rooms, cross-intake Grotto rooms and
+system notifications without a room remain visible in every scope. Admins can
+switch to «Все экспедиции» to see activity from all available rooms.
+The dashboard and bell use the same scope and count.
 
 `POST /api/rooms/{room_id}/read` marks linked notifications through the requested
 message in the same room and thread. The main feed marks only top-level messages.
@@ -56,7 +61,7 @@ the bell and dashboard when this updates any notifications.
 
 ## Endpoints
 
-- `GET /api/notifications` returns the feed. `POST /api/notifications/read` marks all visible notifications, marks through an `up_to_id` cursor, or marks one item by `notification_id`. The bell also passes the item's `message_id` for a single message notification to leave a newer DM burst unread.
+- `GET /api/notifications` returns the feed. `POST /api/notifications/read` marks all notifications visible for the selected intake, marks through an `up_to_id` cursor, or marks one item by `notification_id`. The bell also passes the item's `message_id` for a single message notification to leave a newer DM burst unread.
 - `GET /api/admin/notifications/prefs` (admin-only) — per-user overview: resolved notification toggles (`push_enabled` + `dm`/`reply`/`news`/`admin`) + active push-subscription count. Powers the admin "у кого включены" view.
 - Indexes: `(user_id, id)` feed; partial `WHERE read_at IS NULL` unread count.
 

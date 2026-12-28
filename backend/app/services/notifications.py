@@ -53,29 +53,54 @@ def _redacted_preview(kind: str, body: str | None, viewer_is_cheap_tariff: bool)
     return preview
 
 
-def notification_visibility(viewer: User, torch_hidden: bool) -> ColumnElement[bool]:
-    foreign_news_room = select(Room.id).where(
-        Room.id == Notification.room_id,
-        Room.is_news.is_(True),
-    )
-    if viewer.role == "participant" and viewer.intake_id is not None:
-        foreign_news_room = foreign_news_room.where(
-            Room.intake_id.is_distinct_from(viewer.intake_id),
+def notification_visibility(
+    viewer: User, torch_hidden: bool, intake_id: int | None,
+) -> ColumnElement[bool]:
+    is_admin = viewer.role == "admin"
+    scope = intake_id if is_admin else viewer.intake_id
+    foreign_news: ColumnElement[bool] = Room.is_news.is_(True)
+    if not is_admin and scope is not None:
+        foreign_news = and_(foreign_news, Room.intake_id.is_distinct_from(scope))
+
+    excluded_room: ColumnElement[bool] = foreign_news
+    if scope is not None or not is_admin:
+        owner_other_intake = select(User.id).correlate(Room).where(
+            User.id == Room.created_by,
+            User.id != viewer.id,
+            User.intake_id.is_distinct_from(scope),
+        )
+        if is_admin:
+            # У админа дневники владельцев без потока видны как общие.
+            owner_other_intake = owner_other_intake.where(User.intake_id.is_not(None))
+
+        excluded_room = or_(
+            excluded_room,
+            and_(Room.is_personal.is_(True), owner_other_intake.exists()),
+            and_(
+                Room.is_personal.is_(False),
+                Room.torch_scope.is_(False),
+                Room.intake_id.is_not(None),
+                Room.intake_id.is_distinct_from(scope),
+            ),
         )
 
-    visible = and_(Notification.user_id == viewer.id, ~foreign_news_room.exists())
+    hidden_room = select(Room.id).where(Room.id == Notification.room_id, excluded_room).exists()
+    visible = and_(Notification.user_id == viewer.id, ~hidden_room)
     if torch_hidden:
         visible = and_(visible, Notification.kind != "torch_granted")
     return visible
 
 
 async def count_unread_notifications(
-    session: AsyncSession, viewer: User, torch_hidden: bool
+    session: AsyncSession, viewer: User, torch_hidden: bool, intake_id: int | None,
 ) -> int:
     stmt = (
         select(func.count())
         .select_from(Notification)
-        .where(notification_visibility(viewer, torch_hidden), Notification.read_at.is_(None))
+        .where(
+            notification_visibility(viewer, torch_hidden, intake_id),
+            Notification.read_at.is_(None),
+        )
     )
     return (await session.execute(stmt)).scalar_one()
 
@@ -110,6 +135,7 @@ async def get_notification_feed(
     *,
     before: int | None = None,
     limit: int,
+    intake_id: int | None = None,
 ) -> NotificationListOut:
     """Непрочитанные + прочитанные не старше READ_FEED_RETENTION (курсор по id)
     + счётчик непрочитанных. Старое прочитанное не удаляется — просто не попадает
@@ -122,7 +148,7 @@ async def get_notification_feed(
         .outerjoin(User, User.id == Notification.actor_id)
         .outerjoin(Message, Message.id == Notification.message_id)
         .where(
-            notification_visibility(viewer, torch_hidden),
+            notification_visibility(viewer, torch_hidden, intake_id),
             or_(Notification.read_at.is_(None), Notification.read_at >= read_cutoff),
         )
         .order_by(Notification.id.desc())
@@ -156,7 +182,7 @@ async def get_notification_feed(
     ]
     return NotificationListOut(
         items=items,
-        unread_count=await count_unread_notifications(session, viewer, torch_hidden),
+        unread_count=await count_unread_notifications(session, viewer, torch_hidden, intake_id),
     )
 
 

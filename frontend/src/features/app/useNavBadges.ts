@@ -4,7 +4,7 @@ import { useRooms } from '../../api/rooms'
 import { useTasks } from '../../api/tasks'
 import { useUiStore } from '../../stores/ui'
 import { useAuth } from '../auth/AuthContext'
-import { isDiaryChannelVisible, isGrottoRoom } from '../chat/util'
+import { isRoomInIntake, isGrottoRoom } from '../chat/util'
 import { findNewsRoom } from './newsRoom'
 
 export interface NavBadges {
@@ -33,14 +33,14 @@ export function useNavBadges(): NavBadges {
     let channels = 0
     let torch = 0
     const news = findNewsRoom(rooms, isAdmin, currentIntakeId)?.unread_count ?? 0
+    const roomIntakeId = isAdmin ? currentIntakeId : user?.intake_id ?? null
     // Бейдж относится к тому разделу, в котором показывается комната.
     for (const r of rooms ?? []) {
-      if (r.is_news) continue
+      const intakeFilter = r.type === 'channel' && !isAdmin ? null : roomIntakeId
+      if (r.is_news || !isRoomInIntake(r, intakeFilter, user?.id, adminUsers)) continue
       if (isGrottoRoom(r, user)) torch += r.unread_count
       else if (r.type === 'dm' || r.type === 'group') chats += r.unread_count
-      else if (isDiaryChannelVisible(r, isAdmin ? currentIntakeId : null, user?.id, adminUsers)) {
-        channels += r.unread_count
-      }
+      else if (r.type === 'channel') channels += r.unread_count
     }
     // Админ задачи не выполняет — бейдж «Задачи» для него всегда пуст.
     const taskBadge = isAdmin ? 0 : (tasks?.attention_count ?? 0)

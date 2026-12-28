@@ -283,6 +283,61 @@ async def test_news_post_only_notifies_participants_in_its_intake(
     }
 
 
+async def test_admin_notification_filter_uses_selected_intake_and_preserves_other_unread(
+    client: AsyncClient,
+    make_user: MakeUser,
+    make_room: MakeRoom,
+    session: AsyncSession,
+) -> None:
+    admin = await make_user(role="admin")
+    first = await make_user(intake_id=admin.intake_id)
+    second = await make_user(intake_starts_on=date.today() - timedelta(days=3))
+    first_diary = await make_room(created_by=first.id, type="channel")
+    first_diary.is_personal = True
+    second_diary = await make_room(created_by=second.id, type="channel")
+    second_diary.is_personal = True
+    second_chat = await make_room(created_by=admin.id)
+    second_chat.intake_id = second.intake_id
+    common_chat = await make_room(created_by=admin.id)
+    common_chat.intake_id = None
+    await session.commit()
+
+    scoped_rooms = [first_diary, second_diary, second_chat, common_chat]
+    session.add_all([
+        Notification(user_id=admin.id, kind="mention", room_id=room.id)
+        for room in scoped_rooms
+    ] + [Notification(user_id=admin.id, kind="admin", title="Общее")])
+    await session.commit()
+    headers = await _headers(client, admin)
+    first_query = f"?intake_id={first.intake_id}"
+    second_query = f"?intake_id={second.intake_id}"
+
+    response = await client.get(f"/api/notifications{first_query}", headers=headers)
+    assert response.status_code == 200, response.text
+    assert {item["room_id"] for item in response.json()["items"]} == {
+        first_diary.id, common_chat.id, None,
+    }
+    assert response.json()["unread_count"] == 3
+    assert (await _notifications(client, headers))["unread_count"] == 5
+
+    dashboard = await client.get(f"/api/dashboard{first_query}", headers=headers)
+    assert dashboard.status_code == 200, dashboard.text
+    assert dashboard.json()["unread_notifications"] == 3
+
+    response = await client.post(
+        f"/api/notifications/read{first_query}", headers=headers,
+        json={"up_to_id": 0, "all_visible": True},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["unread_count"] == 0
+    response = await client.get(f"/api/notifications{second_query}", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["unread_count"] == 2
+    assert {
+        item["room_id"] for item in response.json()["items"] if item["read_at"] is None
+    } == {second_diary.id, second_chat.id}
+
+
 _ZOOM_TEXT = "Эфир в 20:00\nhttps://us06web.zoom.us/j/86812929090?pwd=Zy533wnP"
 
 

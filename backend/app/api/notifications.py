@@ -35,11 +35,14 @@ async def list_notifications(
     session: Annotated[AsyncSession, Depends(get_session)],
     before: Annotated[int | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    intake_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> NotificationListOut:
     """Непрочитанные + прочитанные не старше READ_FEED_RETENTION (курсор по id)
     + счётчик непрочитанных. Старое прочитанное не удаляется — просто не попадает
     в эту выдачу (см. docs/NOTIFICATIONS.md)."""
-    return await get_notification_feed(session, current_user, before=before, limit=limit)
+    return await get_notification_feed(
+        session, current_user, before=before, limit=limit, intake_id=intake_id
+    )
 
 
 @router.post("/read", response_model=NotificationListOut)
@@ -47,13 +50,14 @@ async def mark_read(
     body: MarkReadRequest,
     current_user: Annotated[User, Depends(get_current_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
+    intake_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> NotificationListOut:
     """Отметить одну строку, диапазон по курсору или всю видимую ленту."""
     torch_hidden = await is_torch_hidden(session, current_user)
     stmt = (
         update(Notification)
         .where(
-            notification_visibility(current_user, torch_hidden),
+            notification_visibility(current_user, torch_hidden, intake_id),
             Notification.read_at.is_(None),
         )
         .values(read_at=datetime.now(UTC))
@@ -63,11 +67,13 @@ async def mark_read(
         if body.message_id is not None:
             # В сгруппированное уведомление могло прийти более свежее сообщение.
             stmt = stmt.where(Notification.message_id == body.message_id)
-    elif body.up_to_id is not None:
+    elif body.up_to_id is not None and not body.all_visible:
         stmt = stmt.where(Notification.id <= body.up_to_id)
     await session.execute(stmt)
     await session.flush()
     return NotificationListOut(
         items=[],
-        unread_count=await count_unread_notifications(session, current_user, torch_hidden),
+        unread_count=await count_unread_notifications(
+            session, current_user, torch_hidden, intake_id
+        ),
     )

@@ -15,7 +15,7 @@ import { useAuth } from '../auth/AuthContext'
 import styles from './chat.module.css'
 import { NewChatModal } from './NewChatModal'
 import { NewGroupModal } from './NewGroupModal'
-import { groupDiariesByPlan, isDiaryChannelVisible, isGrottoRoom, roomAvatarUrl, roomSubLabel, roomTitle } from './util'
+import { groupDiariesByPlan, isRoomInIntake, isGrottoRoom, roomAvatarUrl, roomSubLabel, roomTitle } from './util'
 
 // 'torch' — раздел «Факел» (ARG-54, часть 2): своя dm/группа-лента, не таб
 // внутри Рубки (см. ChatLayout.basePathFor, routes.tsx). Здесь используется
@@ -98,7 +98,8 @@ export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
     // Новостной канал вынесен в верхнеуровневую кнопку «Новости» (см. AppShell) —
     // из списка каналов его исключаем, чтобы не дублировать.
     const channels = filtered.filter((room) =>
-      isDiaryChannelVisible(room, isAdmin ? currentIntakeId : null, me?.id, adminUsers),
+      room.type === 'channel' && !room.is_news &&
+      isRoomInIntake(room, isAdmin ? currentIntakeId : null, me?.id, adminUsers),
     )
 
     // Закреплённые сверху: собственный личный канал.
@@ -116,14 +117,10 @@ export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
     const byPin = (a: RoomOut, b: RoomOut) => (a.pin_order ?? 1e9) - (b.pin_order ?? 1e9)
     dms = [...dms].sort(byPin)
     groups = [...groups].sort(byPin)
-    if (roomIntakeId != null) {
-      // Обычные dm/group уже размечены потоком комнаты; межпоточные и комнаты
-      // «Факела» (torch_scope) намеренно остаются видимыми.
-      const inRoomIntake = (r: RoomOut) =>
-        r.torch_scope || r.intake_id == null || r.intake_id === roomIntakeId
-      dms = dms.filter(inRoomIntake)
-      groups = groups.filter(inRoomIntake)
-    }
+    const inRoomIntake = (room: RoomOut) =>
+      isRoomInIntake(room, roomIntakeId, me?.id, adminUsers)
+    dms = dms.filter(inRoomIntake)
+    groups = groups.filter(inRoomIntake)
 
     // «Все дневники» делится на группы по тарифу владельца (игроки/спецотряд/
     // око и т.п.) — личные дневники группируются, обычные «Дневник»-каналы
