@@ -890,6 +890,7 @@ export type WsEvent =
   | { type: 'read'; room_id: number; user_id: number; last_read_message_id: number | null }
   | { type: 'typing'; room_id: number; user_id: number }
   | { type: 'presence'; user_id: number; status: 'online' | 'offline' }
+  | { type: 'notification.read' }
   | { type: 'notification.new'; notification: NotificationOut }
   | { type: 'notification.removed'; notification_id: number; was_unread: boolean }
   | { type: 'subscribed'; room_id: number }

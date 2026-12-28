@@ -6,33 +6,29 @@
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.calendar import list_events
 from app.api.deps import get_current_active_user, require_participant
-from app.api.dynamics import (
-    frozen_today,
-    get_my_day_statuses,
-    get_structure,
-    intake_window_closed,
-)
-from app.api.expedition import get_stage_spans, lock_states_for
-from app.api.notifications import list_notifications
-from app.api.tasks import list_tasks
 from app.db.session import get_session
 from app.models.message import Message
-from app.models.room import Room
+from app.models.room import Room, RoomPlan
 from app.models.user import User
 from app.schemas.expedition import DashboardOut, ExpeditionOut, NewsPreviewOut, StageSpanOut
 from app.schemas.task import ProgressOut, TaskWithStatusOut
-from app.services.expedition import circle_day_number
+from app.services.calendar import get_visible_events
+from app.services.dynamics import get_my_day_statuses
+from app.services.dynamics_queries import frozen_today
+from app.services.expedition import circle_day_number, get_stage_spans, lock_states_for
 from app.services.graduation import is_graduated
+from app.services.journal import get_active_structure, intake_window_closed
+from app.services.notifications import get_notification_feed
 from app.services.redaction import redact_zoom_links
 from app.services.tasks import artifact_gate_for
+from app.services.tasks.queries import get_task_list
 from app.services.text_marks import strip_inline_marks
-from app.services.visibility import is_cheap_tariff
+from app.services.visibility import is_cheap_tariff, plan_visibility_clause
 
 router = APIRouter(
     prefix="/api/dashboard",
@@ -87,12 +83,28 @@ async def _build_expedition(session: AsyncSession, current_user: User) -> Expedi
     )
 
 
-async def _news_preview(session: AsyncSession, current_user: User) -> NewsPreviewOut | None:
-    news_room_id = await session.scalar(
-        select(Room.id).where(Room.is_news.is_(True), Room.intake_id == current_user.intake_id)
-    )
-    if news_room_id is None:
-        news_room_id = await session.scalar(select(Room.id).where(Room.is_news.is_(True)))
+async def _news_preview(
+    session: AsyncSession, current_user: User, selected_intake_id: int | None,
+) -> NewsPreviewOut | None:
+    stmt = select(Room.id).where(Room.is_news.is_(True))
+    if current_user.role == "admin":
+        if selected_intake_id is not None:
+            stmt = stmt.where(Room.intake_id == selected_intake_id)
+        else:
+            # «Все экспедиции»: сначала собственный поток админа, затем общий список.
+            stmt = stmt.order_by(
+                Room.intake_id.is_not_distinct_from(current_user.intake_id).desc(), Room.id
+            )
+    else:
+        if current_user.intake_id is None:
+            return None
+        stmt = stmt.where(
+            Room.intake_id == current_user.intake_id,
+            plan_visibility_clause(
+                RoomPlan.plan_id, RoomPlan.room_id, Room.id, current_user.plan_id
+            ),
+        )
+    news_room_id = await session.scalar(stmt.limit(1))
     if news_room_id is None:
         return None
 
@@ -127,6 +139,7 @@ async def _news_preview(session: AsyncSession, current_user: User) -> NewsPrevie
 async def get_dashboard(
     current_user: Annotated[User, Depends(get_current_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
+    intake_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> DashboardOut:
     expedition = await _build_expedition(session, current_user)
 
@@ -137,7 +150,7 @@ async def get_dashboard(
     tasks_progress: ProgressOut | None = None
     tasks_in_review = 0
     if current_user.role != "admin":
-        journal = await get_structure(current_user, session)
+        journal = await get_active_structure(session)
         window_closed_on = await intake_window_closed(session, current_user.intake_id)
         if expedition is not None:
             today = frozen_today(current_user, window_closed_on)
@@ -146,7 +159,7 @@ async def get_dashboard(
             )
             journal_today_done = today_status == "today_closed"
         journal_locked = is_graduated(current_user) or window_closed_on is not None
-        task_list = await list_tasks(current_user, session)
+        task_list = await get_task_list(session, current_user)
         # Без обрезки по количеству: у выпускника список «надо доздать»
         # (ARG-157) может быть длиннее старого лимита в 5 — прятать часть
         # долга участнику неправильно, он должен видеть его целиком.
@@ -156,9 +169,13 @@ async def get_dashboard(
         tasks_progress = task_list.progress
         tasks_in_review = sum(1 for t in task_list.items if t.my_status == "submitted")
 
-    events = await list_events(current_user, session, from_=datetime.now(UTC))
-    notifications = await list_notifications(current_user, session, limit=NOTIFICATIONS_LIMIT)
-    news = await _news_preview(session, current_user)
+    events = await get_visible_events(
+        session, current_user, starts_from=datetime.now(UTC), starts_to=None, intake_id=None
+    )
+    notifications = await get_notification_feed(
+        session, current_user, limit=NOTIFICATIONS_LIMIT, intake_id=intake_id
+    )
+    news = await _news_preview(session, current_user, intake_id)
     artifact_gate = await artifact_gate_for(session, current_user)
 
     return DashboardOut(

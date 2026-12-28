@@ -55,7 +55,6 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.admin import create_user, delete_user
 from app.core.redis import redis_client
 from app.core.security import generate_one_time_password, hash_password
 from app.db.session import SessionLocal
@@ -79,6 +78,7 @@ from app.models.plan import Plan
 from app.models.task import Task, TaskAssignment
 from app.models.user import User
 from app.schemas.user import AdminCreateUserRequest
+from app.services import user_administration, user_deletion
 
 BOT_TOKEN = os.environ.get("TELEGRAM_INTAKE_BOT_TOKEN", "").strip()
 PLATFORM_URL = os.environ.get("PLATFORM_URL", "https://staging.argonautica-systems.ru").rstrip("/")
@@ -1095,17 +1095,14 @@ async def _create_platform_user(
         intake_id=intake.id,
         plan_id=app.plan_id,
     )
-    response = await create_user(body, session)
-    login = response.username
+    user, password = await user_administration.provision_user(session, body)
     if not app.tg_username:
-        new_user = await session.get(User, response.id)
-        assert new_user is not None
-        login = new_user.username = f"argo_user_{response.id}"
+        user.username = f"argo_user_{user.id}"
         await session.flush()
-    app.user_id = response.id
+    app.user_id = user.id
     app.intake_id = intake.id
-    await _assign_intake_welcome_tasks(session, intake.id, response.id)
-    return login, response.one_time_password
+    await _assign_intake_welcome_tasks(session, intake.id, user.id)
+    return user.username, password
 
 
 async def _assign_intake_welcome_tasks(
@@ -1419,7 +1416,7 @@ async def _finalize_payment(
     «Подтвердить оплату» и для ручной команды `/confirm` (ARG — оплата мимо чека,
     например из-за рубежа через Tribute). None — нет активного набора
     (см. `_create_platform_user`).
-    HTTPException (логин занят / набор не найден на уровне create_user) не
+    HTTPException (логин занят / набор не найден на уровне provision_user) не
     ловится тут — откат транзакции делает вызывающий.
     """
     created = await _create_platform_user(session, app)
@@ -1752,16 +1749,6 @@ async def _deliver_admin_reply(client: httpx.AsyncClient, reply_to_msg_id: int, 
 # --- /reset: сброс прогона воронки (ARG-95) -----------------------------------
 
 
-def _reset_actor() -> User:
-    """«От чьего имени» вызывается admin-хендлер `delete_user`.
-
-    У бота нет учётки на платформе, а `delete_user` использует actor'а ровно для
-    одной проверки — «не удаляй сам себя». Транзиентный объект с несуществующим id
-    (BIGSERIAL начинается с 1) её проходит и в сессию не попадает.
-    """
-    return User(id=0)
-
-
 async def _find_application_by_username(
     session: AsyncSession, username: str
 ) -> IntakeApplication | None:
@@ -1804,7 +1791,8 @@ async def _reset_application(
         )
     ).scalar_one() > 0
     if user_id is not None and username is not None and not still_used:
-        await delete_user(user_id, _reset_actor(), session)
+        # У служебного бота нет учётки на платформе.
+        await user_deletion.delete_user(session, user_id, actor_id=0)
 
     await redis_client.delete(f"intakebot:await_q:{tg_id}")
     await redis_client.delete(f"intakebot:pwd:{tg_id}")

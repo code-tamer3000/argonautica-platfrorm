@@ -89,8 +89,7 @@ class WsClient {
 
   /** Форсировать немедленный реконнект (напр. вкладку вернули из фона). */
   reconnectNow(): void {
-    if (!this.shouldRun) return
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) return
+    if (!this.shouldRun || this.ws) return
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
@@ -158,7 +157,7 @@ class WsClient {
   }
 
   private connect(): void {
-    if (!this.shouldRun) return
+    if (!this.shouldRun || this.ws) return
     this.setStatus('connecting')
     const token = getAccessToken()
     if (!token) {
@@ -171,6 +170,7 @@ class WsClient {
     this.ws = ws
 
     ws.onopen = () => {
+      if (this.ws !== ws) return
       this.reconnectAttempts = 0
       this.setStatus('open')
       this.lastActivityAt = Date.now()
@@ -180,6 +180,7 @@ class WsClient {
       this.connectListeners.forEach((fn) => fn())
     }
     ws.onmessage = (ev) => {
+      if (this.ws !== ws) return
       // Любое сообщение — признак живости, не только pong (ARG-161): в оживлённом
       // чате message.new/typing/presence приходят чаще, чем раз в PING_INTERVAL_MS,
       // и не нужно ждать именно pong, чтобы понять, что соединение отзывчиво.
@@ -193,6 +194,8 @@ class WsClient {
       }
     }
     ws.onclose = () => {
+      if (this.ws !== ws) return
+      this.ws = null
       this.clearTimers()
       this.setStatus(this.shouldRun ? 'connecting' : 'closed')
       this.setLive(true)

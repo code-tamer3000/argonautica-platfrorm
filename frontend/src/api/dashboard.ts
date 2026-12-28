@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNotificationIntake } from '../features/app/useNotificationIntake'
 import { http } from '../lib/apiClient'
 import type {
   CalendarEventOut,
@@ -43,9 +44,11 @@ export interface DashboardOut {
 export const dashboardKey = ['dashboard'] as const
 
 export function useDashboard(options?: { enabled?: boolean }) {
+  const intakeId = useNotificationIntake()
+  const query = intakeId == null ? '' : `?intake_id=${intakeId}`
   return useQuery({
-    queryKey: dashboardKey,
-    queryFn: () => http.get<DashboardOut>('/api/dashboard'),
+    queryKey: [...dashboardKey, intakeId],
+    queryFn: () => http.get<DashboardOut>(`/api/dashboard${query}`),
     enabled: options?.enabled ?? true,
   })
 }

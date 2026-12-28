@@ -990,7 +990,7 @@ async def test_failed_commit_does_not_publish_message(
     async def _boom(self: _AS) -> None:
         raise RuntimeError("commit failed (simulated)")
 
-    monkeypatch.setattr("app.api.messages.publish_room_event", _spy)
+    monkeypatch.setattr("app.services.messages.publish_room_event", _spy)
     monkeypatch.setattr(_AS, "commit", _boom)
 
     # commit падает → запрос не завершается успехом. ASGITransport пробрасывает
@@ -1034,7 +1034,7 @@ async def test_successful_send_publishes_after_commit(
     async def _spy(room_id: int, event: dict[str, object]) -> None:
         published.append((room_id, event))
 
-    monkeypatch.setattr("app.api.messages.publish_room_event", _spy)
+    monkeypatch.setattr("app.services.messages.publish_room_event", _spy)
 
     resp = await client.post(
         f"/api/rooms/{room.id}/messages", headers=headers, json={"content": "hi"}
@@ -1130,7 +1130,7 @@ async def test_message_new_ws_event_carries_redacted_variant_for_news_zoom_link(
     async def _spy(room_id: int, event: dict[str, object]) -> None:
         published.append((room_id, event))
 
-    monkeypatch.setattr("app.api.messages.publish_room_event", _spy)
+    monkeypatch.setattr("app.services.messages.publish_room_event", _spy)
 
     resp = await client.post(
         f"/api/rooms/{news.id}/messages", headers=admin_h, json={"content": _ZOOM_TEXT}
@@ -1160,7 +1160,7 @@ async def test_message_new_ws_event_has_no_redacted_variant_without_zoom_link(
     async def _spy(room_id: int, event: dict[str, object]) -> None:
         published.append((room_id, event))
 
-    monkeypatch.setattr("app.api.messages.publish_room_event", _spy)
+    monkeypatch.setattr("app.services.messages.publish_room_event", _spy)
 
     resp = await client.post(
         f"/api/rooms/{news.id}/messages",
@@ -1415,7 +1415,7 @@ async def test_quote_in_ws_payload(
     async def _spy(room_id: int, event: dict[str, object]) -> None:
         published.append((room_id, event))
 
-    monkeypatch.setattr("app.api.messages.publish_room_event", _spy)
+    monkeypatch.setattr("app.services.messages.publish_room_event", _spy)
 
     original = await _send(client, headers, room.id, content="исходный")
     await client.post(
@@ -1484,6 +1484,45 @@ async def test_feed_resolves_many_quotes(
     assert by_id[q1["id"]]["quote"]["preview"] == "первое"
     assert by_id[q2["id"]]["quote"]["preview"] == "второе"
     assert by_id[q3["id"]]["quote"]["preview"] == "третье"
+
+
+async def test_news_quote_redaction_does_not_change_send_or_edit_response(
+    client: AsyncClient,
+    session: AsyncSession,
+    make_user: MakeUser,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = await make_user(role="admin")
+    headers = await _headers(client, admin)
+    news = await ensure_news_channel(session, admin.intake_id)
+    await session.commit()
+    announcement = await _send(client, headers, news.id, content=_ZOOM_TEXT)
+
+    published: list[dict] = []
+
+    async def _spy(room_id: int, event: dict) -> None:
+        assert room_id == news.id
+        published.append(event)
+
+    monkeypatch.setattr("app.services.messages.publish_room_event", _spy)
+    quoting = await _send(
+        client, headers, news.id, content="см. выше", quoted_message_id=announcement["id"]
+    )
+    edited = await client.patch(
+        f"/api/rooms/{news.id}/messages/{quoting['id']}",
+        headers=headers,
+        json={"content": "см. анонс"},
+    )
+    assert edited.status_code == 200, edited.text
+    assert quoting["quote"]["preview"] == _ZOOM_TEXT
+    assert edited.json()["quote"]["preview"] == _ZOOM_TEXT
+
+    assert [event["type"] for event in published] == ["message.new", "message.edited"]
+    for event in published:
+        quote = event["message"]["quote"]
+        assert quote["id"] == announcement["id"]
+        assert ZOOM_LINK_PLACEHOLDER in quote["preview"]
+        assert "zoom.us" not in quote["preview"]
 
 
 async def test_news_quote_preview_redacts_zoom_link_for_cheap_tariff(

@@ -28,6 +28,7 @@ from app.models.intake_application import (
     IntakeApplication,
 )
 from app.models.plan import Plan
+from app.models.room import Room
 from app.models.user import User
 
 from .conftest import MakeUser, get_or_create_intake
@@ -1067,6 +1068,14 @@ async def test_confirm_command_creates_user_without_receipt(
 
     assert app.status == STATUS_CONFIRMED
     assert app.user_id is not None
+    user = await session.get(User, app.user_id)
+    assert user is not None and user.must_change_password
+    personal_channel = await session.scalar(
+        select(Room).where(
+            Room.created_by == user.id, Room.is_personal.is_(True), Room.type == "channel"
+        )
+    )
+    assert personal_channel is not None
     admin_reply = next(
         p["text"] for m, p in client.calls if m == "sendMessage" and p["chat_id"] == admin_chat
     )

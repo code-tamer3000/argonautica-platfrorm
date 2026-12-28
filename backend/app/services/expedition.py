@@ -1,12 +1,15 @@
-"""Круг Экспедиции — чистая логика раскладки этапов и состояния замков.
-
-Переиспользуется и агрегатом дашборда, и админ-CRUD расписания, и тестами —
-никакой из этой логики не должно оседать внутри роутеров.
-"""
+"""Круг Экспедиции — расписание, раскладка этапов и состояние замков."""
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, timezone
 
-from app.models.expedition import STAGE_KINDS, ExpeditionLock, IntakeStage
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.expedition import ELEMENTS, STAGE_KINDS, ExpeditionLock, IntakeStage
+from app.models.intake import Intake
+from app.models.task import TaskAssignment
+from app.models.user import User
+from app.schemas.expedition import LockOut
 
 MSK = timezone(timedelta(hours=3))
 
@@ -156,3 +159,50 @@ def lock_state(
 
 def hexagram_for(key_number: int) -> str:
     return KING_WEN[key_number]
+
+
+async def get_stage_spans(session: AsyncSession, intake_id: int | None) -> list[StageSpan]:
+    """Расписание потока, разложенное по дням круга. Пустой список — нет потока
+    (`intake_id is None`) или набор не найден; иначе фолбэк на равные четверти,
+    если админка ещё не завела `intake_stages`."""
+    if intake_id is None:
+        return []
+    intake_starts_on = await session.scalar(select(Intake.starts_on).where(Intake.id == intake_id))
+    if intake_starts_on is None:
+        return []
+    rows = await session.execute(select(IntakeStage).where(IntakeStage.intake_id == intake_id))
+    stages = list(rows.scalars().all())
+    return layout_stages(stages, intake_starts_on) if stages else fallback_stages(intake_starts_on)
+
+
+def stage_by_kind(spans: list[StageSpan], kind: str) -> StageSpan | None:
+    return next((s for s in spans if s.kind == kind), None)
+
+
+async def list_locks_for(session: AsyncSession, user_id: int) -> list[ExpeditionLock]:
+    rows = await session.execute(
+        select(ExpeditionLock).where(ExpeditionLock.user_id == user_id)
+    )
+    return list(rows.scalars().all())
+
+
+async def lock_states_for(
+    session: AsyncSession, current_user: User, spans: list[StageSpan]
+) -> tuple[dict[str, LockOut], dict[str, str]]:
+    """Замки участника и их состояния для уже загруженного расписания."""
+    locks = {lock.element: lock for lock in await list_locks_for(session, current_user.id)}
+    locks_out = {el: LockOut.model_validate(lock) for el, lock in locks.items()}
+
+    states: dict[str, str] = {}
+    for element in ELEMENTS:
+        span = stage_by_kind(spans, element)
+        task_status = None
+        if span is not None and span.task_id is not None:
+            task_status = await session.scalar(
+                select(TaskAssignment.status).where(
+                    TaskAssignment.task_id == span.task_id,
+                    TaskAssignment.user_id == current_user.id,
+                )
+            )
+        states[element] = lock_state(span, locks.get(element), task_status)
+    return locks_out, states

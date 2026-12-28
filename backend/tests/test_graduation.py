@@ -525,6 +525,7 @@ async def test_admin_survey_mandatory_total_null_before_submit(
 # --- Рубка -------------------------------------------------------------------
 
 
+# Both cases commit users and change the intake's torch_hidden flag.
 @pytest.mark.parametrize(
     ("existing_grotto_chat", "intake_start"),
     [(False, date(2026, 11, 18)), (True, date(2026, 11, 19))],
@@ -538,7 +539,7 @@ async def test_graduate_can_write_to_intake_navigator_with_hidden_grotto(
 ) -> None:
     navigator = await make_user(role="admin", intake_starts_on=intake_start)
     other_admin = await make_user(role="admin", intake_starts_on=intake_start)
-    other_navigator = await make_user(role="admin")
+    other_navigator = await make_user(role="admin", intake_starts_on=date(2026, 11, 20))
     graduate = await make_user(
         intake_starts_on=intake_start,
         graduated_at=datetime.now(UTC),

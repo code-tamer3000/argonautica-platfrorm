@@ -7,13 +7,14 @@ import { IconAlert, IconBell, IconCheck, IconFlame } from '../../components/icon
 import { useIsOfflineEmpty } from '../../hooks/useOfflineEmpty'
 import { timeHM } from '../../lib/format'
 import type { NotificationKind, NotificationOut } from '../../lib/types'
+import { newsNotificationLabel } from './newsNotification'
 import { useOpenNotification } from './useOpenNotification'
 import styles from './notifications.module.css'
 
 const KIND_LABEL: Record<NotificationKind, string> = {
   dm: 'написал(а) вам',
   reply: 'ответил(а) на ваше сообщение',
-  news: 'новый пост в новостях',
+  news: '',
   mention: 'упомянул(а) вас',
   cabin_granted: '',
   admin: '',
@@ -45,6 +46,7 @@ function kindLabel(n: NotificationOut): string {
   if (n.kind === 'dm' && n.group_count > 1) {
     return `написал(а) вам ${n.group_count} ${messagesWord(n.group_count)}`
   }
+  if (n.kind === 'news') return newsNotificationLabel(n)
   if (n.kind === 'survey_submitted') {
     return n.group_count > 1 ? `${n.group_count} ${surveysWord(n.group_count)}` : 'сдал(а) анкету'
   }
@@ -96,7 +98,7 @@ export function NotificationBell() {
   const offlineEmpty = useIsOfflineEmpty({ isLoading, isError, dataUpdatedAt, isEmpty: items.length === 0 })
 
   function onItem(n: NotificationOut) {
-    markRead.mutate(n.id)
+    if (!n.read_at) markRead.mutate(n)
     setOpen(false)
     openTarget(n)
   }

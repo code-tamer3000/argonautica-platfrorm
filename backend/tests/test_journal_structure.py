@@ -10,12 +10,11 @@ from datetime import timedelta
 
 from httpx import AsyncClient
 
-from app.api.dynamics import (
+from app.services.dynamics_stats import build_day_statuses, calculate_stats
+from app.services.journal import (
     ProgramVersion,
-    _calc_stats,
-    _platform_today,
-    _recent_days,
     active_version_for,
+    platform_today,
     required_keys_for,
 )
 
@@ -24,7 +23,7 @@ from .conftest import MakeUser, auth_headers, login
 # ─── Чистая логика шкалы заданий ────────────────────────────────────────────
 
 def _timeline():
-    today = _platform_today()
+    today = platform_today()
     start = today - timedelta(days=10)
     boundary = today - timedelta(days=5)
     return start, boundary, [
@@ -48,19 +47,24 @@ def test_required_keys_switch_at_boundary() -> None:
 
 def test_calc_stats_scores_each_day_by_its_active_program() -> None:
     start, boundary, timeline = _timeline()
+    today = start + timedelta(days=10)
     before = boundary - timedelta(days=1)  # задание {a,b}
     after = boundary + timedelta(days=1)   # задание {a,b,c}
     per_day = {
         before: {"a", "b"},          # закрыт по старому заданию
         after: {"a", "b"},           # НЕ закрыт — новому нужен ещё "c"
     }
-    stats = _calc_stats(per_day, pardons=[], program_start=start, timeline=timeline)
+    stats = calculate_stats(
+        per_day, pardons=[], program_start=start, timeline=timeline, today=today
+    )
     assert before in stats["closed_days"]
     assert after not in stats["closed_days"]
 
     # Добавление раздела "c" с границы НЕ ломает уже закрытый день до границы.
     per_day2 = {before: {"a", "b"}, after: {"a", "b", "c"}}
-    stats2 = _calc_stats(per_day2, pardons=[], program_start=start, timeline=timeline)
+    stats2 = calculate_stats(
+        per_day2, pardons=[], program_start=start, timeline=timeline, today=today
+    )
     assert before in stats2["closed_days"]
     assert after in stats2["closed_days"]
 
@@ -70,11 +74,14 @@ def test_calc_stats_flags_partial_days_without_changing_overdue() -> None:
     (ARG-126), но правил Динамики не меняет: как и пустой день, остаётся
     в overdue_dates и не закрывается сам собой."""
     start, boundary, timeline = _timeline()
+    today = start + timedelta(days=10)
     partial_day = boundary + timedelta(days=1)  # задание {a,b,c}, есть только "a"
     empty_day = boundary + timedelta(days=2)  # задание {a,b,c}, пусто
 
     per_day = {partial_day: {"a"}}
-    stats = _calc_stats(per_day, pardons=[], program_start=start, timeline=timeline)
+    stats = calculate_stats(
+        per_day, pardons=[], program_start=start, timeline=timeline, today=today
+    )
 
     assert partial_day in stats["partial_dates"]
     assert empty_day not in stats["partial_dates"]
@@ -86,14 +93,18 @@ def test_calc_stats_flags_partial_days_without_changing_overdue() -> None:
 
 def test_recent_days_reports_partial_status() -> None:
     start, boundary, timeline = _timeline()
+    today = start + timedelta(days=10)
     partial_day = boundary + timedelta(days=1)
     per_day = {partial_day: {"a"}}
-    stats = _calc_stats(per_day, pardons=[], program_start=start, timeline=timeline)
+    stats = calculate_stats(
+        per_day, pardons=[], program_start=start, timeline=timeline, today=today
+    )
 
-    days = _recent_days(
+    days = build_day_statuses(
         stats["closed_days"],
         stats["pardoned"],
         start,
+        today=today,
         window_start=partial_day,
         window_end=partial_day,
         partial=set(stats["partial_dates"]),
@@ -124,7 +135,7 @@ async def test_structure_returns_seeded_active_program(
 # ─── Админ-CRUD заданий ─────────────────────────────────────────────────────
 
 def _future_date(offset_days: int) -> str:
-    return (_platform_today() + timedelta(days=3650 + offset_days)).isoformat()
+    return (platform_today() + timedelta(days=3650 + offset_days)).isoformat()
 
 
 async def test_admin_create_list_delete_program(

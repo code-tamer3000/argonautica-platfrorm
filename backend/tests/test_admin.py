@@ -1,10 +1,89 @@
 """Тесты заведения юзеров админом и обязательной смены временного пароля."""
+import re
 import uuid
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.main import app
+
 from .conftest import AddMembership, MakeRoom, MakeUser, auth_headers, login
+
+
+# Снимок маршрутов админки до переноса: метод, путь, имя операции и статус успеха.
+_ADMIN_OPERATIONS = (
+    ("get", "/intakes", "list_intakes", "200"),
+    ("post", "/intakes", "create_intake", "201"),
+    ("patch", "/intakes/{intake_id}", "update_intake", "200"),
+    ("patch", "/intakes/{intake_id}/torch", "update_intake_torch", "200"),
+    ("get", "/intakes/{intake_id}/stages", "get_intake_stages", "200"),
+    ("put", "/intakes/{intake_id}/stages", "set_intake_stages", "200"),
+    ("get", "/expedition/locks/{element}", "list_expedition_locks", "200"),
+    ("get", "/plans", "list_plans", "200"),
+    ("post", "/plans", "create_plan", "201"),
+    ("patch", "/plans/{plan_id}", "update_plan", "200"),
+    ("delete", "/plans/{plan_id}", "delete_plan", "204"),
+    ("get", "/users", "list_users", "200"),
+    ("post", "/users", "create_user", "201"),
+    ("patch", "/users/{user_id}", "update_user", "200"),
+    ("post", "/users/{user_id}/limbo", "send_to_limbo", "200"),
+    ("delete", "/users/{user_id}", "delete_user", "204"),
+    ("get", "/dynamics", "admin_dynamics", "200"),
+    ("get", "/review-queue", "review_queue", "200"),
+    ("get", "/tasks", "list_task_library", "200"),
+    ("post", "/tasks/{task_id}/republish", "republish_task", "201"),
+    ("get", "/dynamics/{user_id}/days", "admin_dynamics_user_days", "200"),
+    ("post", "/dynamics/credit", "admin_credit_day", "200"),
+    ("get", "/journal/programs", "admin_list_programs", "200"),
+    ("post", "/journal/programs", "admin_create_program", "201"),
+    ("patch", "/journal/programs/{program_id}", "admin_update_program", "200"),
+    ("delete", "/journal/programs/{program_id}", "admin_delete_program", "204"),
+    ("get", "/feedback", "list_feedback", "200"),
+    ("patch", "/feedback/{feedback_id}", "resolve_feedback", "204"),
+    ("post", "/notifications/broadcast", "broadcast_notification", "202"),
+    ("get", "/notifications/prefs", "notification_prefs_overview", "200"),
+    ("get", "/survey", "survey_overview", "200"),
+    ("post", "/survey/invite", "invite_to_survey", "204"),
+    ("delete", "/survey/invite/{user_id}", "cancel_survey_invite", "204"),
+    ("patch", "/survey/gift/{user_id}", "set_survey_gift", "204"),
+    ("get", "/torch", "torch_overview", "200"),
+    ("post", "/torch/grant", "grant_torch", "204"),
+    ("delete", "/torch/grant/{user_id}", "revoke_torch", "204"),
+    ("patch", "/torch/stub", "update_torch_stub", "204"),
+    ("patch", "/torch/admin", "update_torch_admin", "204"),
+)
+
+
+def test_admin_openapi_operations() -> None:
+    paths = app.openapi()["paths"]
+    expected = {(method, "/api/admin" + path) for method, path, _, _ in _ADMIN_OPERATIONS}
+    actual = {
+        (method, path)
+        for path, operations in paths.items()
+        if path.startswith("/api/admin/") and not path.startswith("/api/admin/applications")
+        for method in operations
+    }
+    assert actual == expected
+    for method, path, name, status_code in _ADMIN_OPERATIONS:
+        full_path = "/api/admin" + path
+        operation = paths[full_path][method]
+        path_suffix = re.sub(r"\W", "_", full_path)
+        assert operation["operationId"] == f"{name}{path_suffix}_{method}"
+        assert operation["tags"] == ["admin"]
+        assert status_code in operation["responses"]
+
+
+async def test_all_admin_operations_require_admin(client: AsyncClient, make_user: MakeUser) -> None:
+    user = await make_user(role="participant")
+    tokens = await login(client, user.username, "initpass123")
+    headers = auth_headers(tokens["access_token"])
+
+    for method, path, _, _ in _ADMIN_OPERATIONS:
+        url = "/api/admin" + re.sub(r"\{[^}]+\}", "1", path)
+        response = await client.request(method.upper(), url, headers=headers)
+        assert response.status_code == 403, (method, url, response.text)
+        assert response.json()["detail"] == "Admin role required"
 
 
 async def test_non_admin_cannot_create_user(
@@ -394,3 +473,44 @@ async def test_non_admin_cannot_delete_user(
         headers=auth_headers(tokens["access_token"]),
     )
     assert resp.status_code == 403
+
+
+async def test_admin_delete_user_rolls_back_cleanup_on_foreign_key_failure(
+    client: AsyncClient, make_user: MakeUser, make_room: MakeRoom, session: AsyncSession
+) -> None:
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models.message import Message
+    from app.models.room import Room
+    from app.models.task import Task
+    from app.models.user import User
+
+    admin = await make_user(role="admin", password="adminpass123")
+    victim = await make_user()
+    personal = await make_room(created_by=victim.id, type="channel")
+    personal.is_personal = True
+    message = Message(room_id=personal.id, sender_id=victim.id, content="must survive")
+    # Связь с автором задания обнаружится при удалении users, уже после очистки.
+    task = Task(
+        type="common",
+        title="Blocks user deletion via FK",
+        created_by=victim.id,
+        intake_id=victim.intake_id,
+        is_draft=True,
+    )
+    session.add_all([message, task])
+    await session.commit()
+
+    tokens = await login(client, admin.username, "adminpass123")
+    with pytest.raises(IntegrityError):
+        await client.delete(
+            f"/api/admin/users/{victim.id}",
+            headers=auth_headers(tokens["access_token"]),
+        )
+
+    assert await session.scalar(select(User.id).where(User.id == victim.id)) == victim.id
+    assert await session.scalar(select(Room.id).where(Room.id == personal.id)) == personal.id
+    assert await session.scalar(select(Message.id).where(Message.id == message.id)) == message.id
+    await session.delete(task)
+    await session.commit()

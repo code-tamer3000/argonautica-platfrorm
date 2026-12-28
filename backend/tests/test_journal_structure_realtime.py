@@ -11,14 +11,14 @@ from datetime import timedelta
 
 from httpx import AsyncClient
 
-import app.api.dynamics as dynamics_mod
-from app.api.dynamics import _platform_today
+from app.services import journal
+from app.services.journal import platform_today
 
 from .conftest import MakeUser, auth_headers, login
 
 
 def _future_date(offset_days: int) -> str:
-    return (_platform_today() + timedelta(days=3650 + offset_days)).isoformat()
+    return (platform_today() + timedelta(days=3650 + offset_days)).isoformat()
 
 
 async def _admin_headers(client: AsyncClient, make_user: MakeUser) -> dict[str, str]:
@@ -35,7 +35,7 @@ async def test_create_update_delete_program_broadcast_structure_changed(
     async def fake_publish(event: dict) -> None:
         events.append(event)
 
-    monkeypatch.setattr(dynamics_mod, "publish_journal_structure_changed", fake_publish)
+    monkeypatch.setattr(journal, "publish_journal_structure_changed", fake_publish)
     headers = await _admin_headers(client, make_user)
     starts_on = _future_date(400)
 
@@ -81,7 +81,7 @@ async def test_failed_create_does_not_broadcast(
     async def fake_publish(event: dict) -> None:
         events.append(event)
 
-    monkeypatch.setattr(dynamics_mod, "publish_journal_structure_changed", fake_publish)
+    monkeypatch.setattr(journal, "publish_journal_structure_changed", fake_publish)
     headers = await _admin_headers(client, make_user)
 
     # Дата старта сид-задания уже занята → 409, до commit не доходит.

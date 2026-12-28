@@ -5,7 +5,7 @@ journal_programs — глобальная шкала на всю тестову�
 - запрос к БД (`section_requires_media`) тестируем на самодельном задании с датой
   старта В БУДУЩЕМ, передавая эту же дату явно как `day` — «сегодня» платформы не трогаем;
 - гейт в `send_message` смотрит на задание, активное СЕГОДНЯ (`platform_today()`), поэтому
-  на время теста подменяем `platform_today` в `app.api.messages`, чтобы «сегодня» совпало
+  на время теста подменяем `platform_today` в `app.services.messages`, чтобы «сегодня» совпало
   с датой старта тестового задания — без этого пришлось бы менять реальную активную
   структуру и ломать остальные тесты, гоняющиеся по той же БД.
 """
@@ -14,15 +14,15 @@ from datetime import timedelta
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import app.api.messages as messages_mod
-from app.api.dynamics import _platform_today, section_requires_media
+import app.services.messages as messages_mod
 from app.models.media import MediaAsset
+from app.services.journal import platform_today, section_requires_media
 
 from .conftest import AddMembership, MakeRoom, MakeUser, auth_headers, login
 
 
 def _future_date(offset_days: int):
-    return _platform_today() + timedelta(days=3650 + offset_days)
+    return platform_today() + timedelta(days=3650 + offset_days)
 
 
 async def _headers(client: AsyncClient, username: str, password: str) -> dict[str, str]:

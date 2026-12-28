@@ -12,7 +12,7 @@
 import logging
 import mimetypes
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -802,29 +802,42 @@ async def load_attachable_playlist(
 
 
 async def build_playlist_out(session: AsyncSession, playlist: Playlist) -> PlaylistOut:
-    """Резолвит один плейлист в `PlaylistOut` с готовыми presigned-URL (обложка +
-    каждый трек). Подпись локальна — N запросов в сеть не создаёт."""
-    tracks = (
-        (
-            await session.execute(
-                select(PlaylistTrack)
-                .where(PlaylistTrack.playlist_id == playlist.id)
-                .order_by(PlaylistTrack.position)
-            )
-        )
-        .scalars()
-        .all()
+    return (await _build_playlist_outputs(session, [playlist]))[playlist.id]
+
+
+async def _build_playlist_outputs(
+    session: AsyncSession, playlists: Sequence[Playlist]
+) -> dict[int, PlaylistOut]:
+    """Загрузить треки и их медиа вместе с обложками для всех плейлистов."""
+    if not playlists:
+        return {}
+
+    tracks = await session.scalars(
+        select(PlaylistTrack)
+        .where(PlaylistTrack.playlist_id.in_([playlist.id for playlist in playlists]))
+        .order_by(PlaylistTrack.playlist_id, PlaylistTrack.position)
     )
-    asset_ids = {t.media_asset_id for t in tracks}
-    if playlist.cover_media_id is not None:
-        asset_ids.add(playlist.cover_media_id)
+    tracks_by_playlist: dict[int, list[PlaylistTrack]] = {}
+    asset_ids = {
+        playlist.cover_media_id for playlist in playlists if playlist.cover_media_id is not None
+    }
+    for track in tracks:
+        tracks_by_playlist.setdefault(track.playlist_id, []).append(track)
+        asset_ids.add(track.media_asset_id)
+
     assets_by_id: dict[int, MediaAsset] = {}
     if asset_ids:
-        rows = await session.execute(
-            select(MediaAsset).where(MediaAsset.id.in_(asset_ids))
-        )
-        assets_by_id = {a.id: a for a in rows.scalars().all()}
+        assets = await session.scalars(select(MediaAsset).where(MediaAsset.id.in_(asset_ids)))
+        assets_by_id = {asset.id: asset for asset in assets}
+    return {
+        playlist.id: _playlist_out(playlist, tracks_by_playlist.get(playlist.id, []), assets_by_id)
+        for playlist in playlists
+    }
 
+
+def _playlist_out(
+    playlist: Playlist, tracks: list[PlaylistTrack], assets_by_id: dict[int, MediaAsset]
+) -> PlaylistOut:
     cover_url = None
     if playlist.cover_media_id is not None and playlist.cover_media_id in assets_by_id:
         cover_asset = assets_by_id[playlist.cover_media_id]
@@ -884,7 +897,7 @@ async def resolve_playlists(
         .scalars()
         .all()
     )
-    return {p.id: await build_playlist_out(session, p) for p in playlists}
+    return await _build_playlist_outputs(session, playlists)
 
 
 async def create_playlist(

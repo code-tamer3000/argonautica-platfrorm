@@ -9,6 +9,7 @@ export interface Toast {
   avatarName?: string
   avatarUrl?: string | null
   onClick?: () => void
+  notificationId?: number
 }
 
 // Данные для создания тоста (без id — присваивается стором).
@@ -25,7 +26,12 @@ let seq = 1
 
 export const useToasts = create<ToastState>((set) => {
   const add = (toast: Toast, ttl: number) => {
-    set((s) => ({ toasts: [...s.toasts, toast] }))
+    set((s) => {
+      const existing = toast.notificationId == null
+        ? s.toasts
+        : s.toasts.filter((item) => item.notificationId !== toast.notificationId)
+      return { toasts: [...existing, toast] }
+    })
     setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== toast.id) })), ttl)
   }
   return {
