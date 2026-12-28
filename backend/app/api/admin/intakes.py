@@ -24,6 +24,7 @@ router = APIRouter(prefix="/api/admin")
 def _intake_out(intake: Intake, user_count: int) -> IntakeOut:
     return IntakeOut(
         id=intake.id,
+        name=intake.name,
         starts_on=intake.starts_on,
         ends_on=intake.ends_on,
         created_at=intake.created_at,
@@ -65,7 +66,9 @@ async def create_intake(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> IntakeOut:
     """Создать набор. Дата старта уникальна — два набора в один день бессмысленны."""
-    intake = Intake(starts_on=body.starts_on, ends_on=body.ends_on)
+    intake = Intake(
+        name=(body.name or "").strip() or None, starts_on=body.starts_on, ends_on=body.ends_on,
+    )
     session.add(intake)
     try:
         await session.flush()

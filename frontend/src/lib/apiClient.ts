@@ -2,6 +2,12 @@
 import { clearTokens, getAccessToken, getRefreshToken, setTokens } from './tokens'
 import type { TokenPair } from './types'
 
+export let expeditionRevision: string | null = null
+
+export function setExpeditionRevision(revision: string | null) {
+  expeditionRevision = revision
+}
+
 export class ApiError extends Error {
   status: number
   detail: string
@@ -110,6 +116,11 @@ export interface ApiOptions {
 
 export async function api<T>(path: string, init: RequestInit = {}, opts: ApiOptions = {}): Promise<T> {
   const auth = opts.auth ?? true
+  if (auth && expeditionRevision) {
+    const headers = new Headers(init.headers)
+    headers.set('X-Expedition-Revision', expeditionRevision)
+    init = { ...init, headers }
+  }
   let res = await rawRequest(path, init, auth)
 
   if (res.status === 401 && auth) {

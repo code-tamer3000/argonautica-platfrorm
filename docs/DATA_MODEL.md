@@ -62,6 +62,7 @@ content (channels, common tasks, KB items) can be scoped to one intake — see
 | Field | Type | Constraints | Notes |
 |---|---|---|---|
 | id | BIGSERIAL | PK | |
+| name | TEXT | NULL | Optional display name. Blank names use the formatted start date. |
 | starts_on | DATE | NOT NULL, UNIQUE | Dynamics window start for every user in this intake |
 | ends_on | DATE | NOT NULL | window close date; after it Dynamics is a read-only archive for the intake's users (frozen stats, no new entries/pardons). Independent of the 28-day Dynamics duration — set explicitly, not derived from `starts_on` |
 | welcome_message | TEXT | NULL | welcome popup text on first login (ARG-106) — same copy as the news post, set by `scripts/provision_second_intake.py` (`NEWS_BODY`). NULL = no popup (intakes seeded before this feature) |
@@ -85,12 +86,16 @@ into the intake with the largest `starts_on`, including a future intake. Platfor
 filters and their “active” labels instead use the greatest `starts_on <= today` (Moscow
 calendar date), via `frontend/src/lib/intakes.ts`. An ended intake remains the default
 until the next intake starts; if none has started, filters default to all intakes.
+The admin selector in the header and in expedition management shares a server-side
+selection. Each login has an independent `expedition_sessions` row, retained across
+token refresh. A switch increments its revision and rejects writes from older forms.
+A new login restores `users.last_expedition_id` (0 means all, NULL uses the date default).
 Future intakes remain available for manual selection. Creating an intake preserves the
 admin's current selection, including “all”. Admin API (all under `require_admin`):
 
 - `GET /api/admin/intakes` → intakes newest-first (`starts_on` DESC), each with `user_count`.
   Ordering is unchanged; the first row is the intake bot's recruitment target, not necessarily the platform default.
-- `POST /api/admin/intakes` `{starts_on, ends_on}` → 201 with the created intake; 409 when an
+- `POST /api/admin/intakes` `{starts_on, ends_on, name?}` → 201 with the created intake; 409 when an
   intake with that `starts_on` already exists (UNIQUE); 422 when `ends_on <= starts_on`.
 - `PATCH /api/admin/intakes/{id}` `{ends_on}` → move the close date. `starts_on` has no edit
   API on purpose (see ARG-89).

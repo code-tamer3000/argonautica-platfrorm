@@ -1,7 +1,7 @@
 """Pydantic-схемы наборов (когорт участников)."""
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class IntakeCreateRequest(BaseModel):
@@ -11,6 +11,7 @@ class IntakeCreateRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    name: str | None = Field(default=None, max_length=160)
     starts_on: date
     ends_on: date
 
@@ -40,6 +41,7 @@ class IntakeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    name: str | None = None
     starts_on: date
     ends_on: date
     created_at: datetime
@@ -60,3 +62,11 @@ class IntakeTorchRequest(BaseModel):
     torch_stub_text: str | None = None
     torch_kb_intake_id: int | None = None
     torch_hidden: bool = False
+
+
+class ExpeditionSelection(BaseModel):
+    intake_id: int | None
+
+
+class ExpeditionContext(ExpeditionSelection):
+    revision: str

@@ -469,6 +469,7 @@ async def assert_media_access(
 
     # Потоки базы знаний юзера: свой + мост члена клуба (ARG-169).
     kb_intakes = await kb_intake_ids(session, user)
+    selected = session.info.get("expedition_intake_id")
     # Медиа опубликованного материала базы знаний доступно любому участнику (§4.9),
     # с двойным фильтром поток+тариф (ARG-96) — тем же, что и assert_kb_item_visible.
     kb_items = (
@@ -481,7 +482,9 @@ async def assert_media_access(
     ).scalars().all()
     for kb_item in kb_items:
         if user.role == "admin":
-            return
+            if selected is None or kb_item.intake_id in (None, selected):
+                return
+            continue
         if not kb_item.published:
             continue
         if kb_item.intake_id is not None and kb_item.intake_id not in kb_intakes:
@@ -503,6 +506,7 @@ async def assert_media_access(
         TaskSubmission,
         TaskSubmissionMedia,
     )
+    from app.services.expedition_scope import task_in_expedition
     from app.services.tasks import is_published
 
     async def _visible_task(task: Task) -> bool:
@@ -515,7 +519,9 @@ async def assert_media_access(
         отдаёт ни своё медиа условия, ни медиа сдачи раньше publish_at.
         """
         if user.role == "admin":
-            return True
+            return selected is None or await session.scalar(
+                select(Task.id).where(Task.id == task.id, task_in_expedition(selected))
+            ) is not None
         if not is_published(task):
             return False
         if task.type in ("common", "structure"):
@@ -620,7 +626,9 @@ async def assert_media_access(
             .all()
         ):
             if user.role == "admin":
-                return
+                if selected is None or kb_item.intake_id in (None, selected):
+                    return
+                continue
             if not kb_item.published:
                 continue
             if kb_item.intake_id is not None and kb_item.intake_id not in kb_intakes:

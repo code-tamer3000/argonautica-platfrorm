@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { activePlatformIntake } from '../../lib/intakes'
+import { activePlatformIntake, intakeDate, intakeLabel } from '../../lib/intakes'
 import {
   useAdminIntakes,
   useCreateIntake,
@@ -13,7 +13,7 @@ import { Modal } from '../../components/Overlay'
 import { Button } from '../../components/Button'
 import { PageHeader } from '../../components/PageHeader'
 import { toast } from '../../stores/toast'
-import { useUiStore } from '../../stores/ui'
+import { ExpeditionSelect } from '../app/ExpeditionSelect'
 import type { IntakeOut, StageIn, StageKind } from '../../lib/types'
 import { AdminPlans } from './AdminPlans'
 import styles from './admin.module.css'
@@ -31,15 +31,6 @@ const STAGE_LABELS: Record<StageKind, string> = {
   final: 'Финал',
 }
 
-/** `YYYY-MM-DD` → «2 июня 2026». Дата экспедиции — календарная, без часовых поясов. */
-function intakeDate(startsOn: string): string {
-  return new Date(`${startsOn}T00:00:00`).toLocaleDateString('ru-RU', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  })
-}
-
 function todayIso(): string {
   const now = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -55,12 +46,6 @@ function plusDays(iso: string, days: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
-// Экспедиции (было «Наборы» в разделе «Пользователи», ARG-104): создание потоков,
-// тарифы (были отдельной вкладкой — переехали сюда, они привязки к потоку не несут,
-// но концептуально это одна «воронка приёма») и ЕДИНСТВЕННЫЙ на всю платформу
-// переключатель «текущая экспедиция» — выбор здесь сужает Задачи/КБ/Чаты и целевой
-// поток репоста в новости ВЕЗДЕ (см. stores/ui.ts adminCurrentIntakeId), без
-// отдельных фильтров/баннеров на каждом экране (были — вызвали жалобы, убраны).
 export function AdminExpeditions() {
   const { data: intakes = [] } = useAdminIntakes()
   // Активный на платформе — последний уже начавшийся поток по дате МСК.
@@ -69,8 +54,7 @@ export function AdminExpeditions() {
   const updateIntake = useUpdateIntake()
   const updateIntakeTorch = useUpdateIntakeTorch()
 
-  const currentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
-  const setCurrentIntakeId = useUiStore((s) => s.setAdminCurrentIntakeId)
+  const [name, setName] = useState('')
 
   // Create expedition modal
   const [intakeOpen, setIntakeOpen] = useState(false)
@@ -116,10 +100,10 @@ export function AdminExpeditions() {
   function handleCreateIntake() {
     if (!intakeStartsOn || !intakeEndsOn) return
     createIntake.mutate(
-      { starts_on: intakeStartsOn, ends_on: intakeEndsOn },
+      { name, starts_on: intakeStartsOn, ends_on: intakeEndsOn },
       {
         onSuccess: (intake) => {
-          toast(`Экспедиция от ${intakeDate(intake.starts_on)} создана`)
+          toast(`Создана экспедиция: ${intakeLabel(intake)}`)
           setIntakeOpen(false)
         },
         onError: (err: unknown) => {
@@ -152,6 +136,7 @@ export function AdminExpeditions() {
           variant="outline"
           onClick={() => {
             const start = todayIso()
+            setName('')
             setIntakeStartsOn(start)
             setIntakeEndsOn(plusDays(start, 27))
             setIntakeOpen(true)
@@ -163,29 +148,8 @@ export function AdminExpeditions() {
 
       <div className={styles.formRow} style={{ maxWidth: 420 }}>
         <label htmlFor="current_expedition">Текущая экспедиция</label>
-        <select
-          id="current_expedition"
-          className={styles.input}
-          value={currentIntakeId ?? 'all'}
-          onChange={(e) =>
-            setCurrentIntakeId(e.target.value === 'all' ? null : Number(e.target.value))
-          }
-        >
-          <option value="all">Все экспедиции</option>
-          {intakes.map((intake) => (
-            <option key={intake.id} value={intake.id}>
-              {intakeDate(intake.starts_on)}
-              {intake.id === activeIntake?.id ? ' — активная' : ''} ({intake.user_count})
-            </option>
-          ))}
-        </select>
+        <ExpeditionSelect id="current_expedition" className={styles.input} />
       </div>
-      <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-ui)', maxWidth: 560 }}>
-        Единственное место, где выбирается фильтр по потоку — сужает списки Задачи, База
-        знаний и Чаты по всей платформе и определяет, в новостной канал какой экспедиции
-        уходит репост, если исходное сообщение кросс-поточное. Отдельных переключателей
-        на других экранах нет.
-      </p>
 
       {intakes.length === 0 && (
         <p style={{ color: 'var(--text-secondary)' }}>
@@ -198,7 +162,7 @@ export function AdminExpeditions() {
           <div className={styles.listItem} key={intake.id}>
             <div className={styles.listItemMain}>
               <span className={styles.listTitle}>
-                Экспедиция {intakeDate(intake.starts_on)} – {intakeDate(intake.ends_on)}
+                {intakeLabel(intake)} – {intakeDate(intake.ends_on)}
                 {intake.id === activeIntake?.id ? ' — активная' : ''}
               </span>
               <span className={styles.listMeta}>{intake.user_count} участников</span>
@@ -338,6 +302,11 @@ export function AdminExpeditions() {
       {intakeOpen && (
         <Modal title="Новая экспедиция" onClose={() => setIntakeOpen(false)} closeOnBackdrop={false}>
           <div className={styles.form}>
+            <div className={styles.formRow}>
+              <label htmlFor="intake_name">Название</label>
+              <input id="intake_name" className={styles.input} maxLength={160}
+                value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
             <div className={styles.formRow}>
               <label htmlFor="intake_starts_on">Дата старта*</label>
               <input

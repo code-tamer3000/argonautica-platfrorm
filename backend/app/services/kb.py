@@ -17,6 +17,7 @@ from app.models.media import MediaAsset
 from app.models.plan import Plan
 from app.models.user import User
 from app.schemas.kb import KbItemCreate, KbItemUpdate
+from app.services.expedition_scope import selected_intake
 from app.services.media import load_attachable_playlist
 from app.services.visibility import kb_intake_ids, plan_visibility_clause, plan_visible
 
@@ -36,7 +37,8 @@ async def assert_category_exists(
 async def load_kb_item(session: AsyncSession, item_id: int) -> KbItem:
     """Материал существует, иначе 404."""
     item = await session.get(KbItem, item_id)
-    if item is None:
+    intake = selected_intake(session)
+    if item is None or (intake is not None and item.intake_id not in (None, intake)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "KB item not found")
     return item
 
@@ -133,6 +135,9 @@ async def _set_item_plans(session: AsyncSession, item_id: int, plan_ids: list[in
 async def list_visible_kb_items(session: AsyncSession, user: User) -> list[KbItem]:
     """Участник видит опубликованные материалы своего потока и тарифа, admin — все."""
     stmt = select(KbItem).order_by(KbItem.sort_order, KbItem.created_at)
+    intake = selected_intake(session)
+    if intake is not None:
+        stmt = stmt.where(or_(KbItem.intake_id.is_(None), KbItem.intake_id == intake))
     if user.role != "admin":
         stmt = stmt.where(
             KbItem.published.is_(True),

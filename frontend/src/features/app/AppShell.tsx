@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { activePlatformIntake } from '../../lib/intakes'
+import { ExpeditionGate, ExpeditionSelect } from './ExpeditionSelect'
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
-import { useAdminIntakes } from '../../api/admin'
+import { useAuth } from '../auth/AuthContext'
 import { useRooms } from '../../api/rooms'
 import { GlobalPlayer } from '../../components/GlobalPlayer'
 import { StarSpark } from '../../components/StarSpark'
@@ -23,6 +23,13 @@ import { useNavBadges } from './useNavBadges'
 import styles from './appshell.module.css'
 
 export function AppShell() {
+  const { user } = useAuth()
+  return user?.role === 'admin'
+    ? <ExpeditionGate key={user.id}><Shell /></ExpeditionGate>
+    : <Shell />
+}
+
+function Shell() {
   const location = useLocation()
   const badges = useNavBadges()
   const accessCtx = useAccessContext()
@@ -32,31 +39,10 @@ export function AppShell() {
   // знания id новостной комнаты её адрес неотличим от обычной (см. routes.tsx).
   const { data: rooms } = useRooms()
   const currentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
-  const setCurrentIntakeId = useUiStore((s) => s.setAdminCurrentIntakeId)
   const newsRoomId = useMemo(
     () => findNewsRoom(rooms, accessCtx.isAdmin, currentIntakeId)?.id ?? null,
     [rooms, accessCtx.isAdmin, currentIntakeId],
   )
-
-  // Дефолт «текущей экспедиции» для admin — последний начавшийся поток по МСК
-  // (было null → сбивало: Задачи/КБ/Чаты/Дневники сразу показывали весь массив
-  // потоков). Срабатывает РОВНО один раз за сессию — после этого admin волен
-  // выбрать «Все экспедиции» (снова null) в /admin/expeditions, и мы это не
-  // перетираем. currentIntakeId не персистится (stores/ui.ts), поэтому при
-  // каждом новом заходе автовыбор снова ставит последний начавшийся поток.
-  // Если все потоки будущие, остаётся «Все экспедиции».
-  const autoSelectedIntake = useRef(false)
-  const { data: adminIntakes } = useAdminIntakes(accessCtx.isAdmin)
-  useEffect(() => {
-    if (!accessCtx.isAdmin || autoSelectedIntake.current) return
-    if (currentIntakeId != null) {
-      autoSelectedIntake.current = true
-      return
-    }
-    if (!adminIntakes || adminIntakes.length === 0) return
-    autoSelectedIntake.current = true
-    setCurrentIntakeId(activePlatformIntake(adminIntakes)?.id ?? null)
-  }, [accessCtx.isAdmin, adminIntakes, currentIntakeId, setCurrentIntakeId])
 
   // Реалтайм-соединение живёт, пока юзер залогинен (авто-реконнект внутри).
   useEffect(() => {
@@ -155,7 +141,10 @@ export function AppShell() {
       <header className={styles.topbar}>
         <span className={styles.brand}>
           <img className={styles.brandMark} src="/media/monogram.png" alt="" aria-hidden />
-          <span className={styles.wordmark}>Аргонавтика</span>
+          <span className={styles.brandText}>
+            <span className={styles.wordmark}>Аргонавтика</span>
+            {accessCtx.isAdmin && <ExpeditionSelect header />}
+          </span>
           <span className={styles.brandStar} aria-hidden><StarSpark size={16} variant="icon" /></span>
         </span>
         <div className={styles.spacer} />

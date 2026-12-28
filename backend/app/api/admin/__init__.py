@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends
 
 from app.api.admin import (
+    context,
     dynamics,
     expedition,
     feedback,
@@ -22,6 +23,7 @@ router = APIRouter(
     dependencies=[Depends(require_admin)],
 )
 
+router.include_router(context.router)
 router.include_router(intakes.router)
 router.include_router(expedition.router)
 router.include_router(plans.router)

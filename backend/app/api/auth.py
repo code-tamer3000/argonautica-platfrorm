@@ -99,7 +99,7 @@ async def refresh(body: RefreshRequest) -> TokenPair:
         raise _INVALID_REFRESH
     # Ротация: гасим предъявленный refresh и выдаём новую пару.
     await revoke_refresh(jti)
-    return await issue_token_pair(int(sub))
+    return await issue_token_pair(int(sub), payload.get("sid") or jti)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

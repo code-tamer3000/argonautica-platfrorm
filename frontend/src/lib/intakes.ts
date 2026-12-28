@@ -20,3 +20,17 @@ export function activePlatformIntake<T extends { starts_on: string }>(
     return !active || intake.starts_on > active.starts_on ? intake : active
   }, undefined)
 }
+
+/** `YYYY-MM-DD` → «2 июня 2026». Дата экспедиции — календарная, без часовых поясов. */
+export function intakeDate(startsOn: string): string {
+  return new Date(`${startsOn}T00:00:00`).toLocaleDateString('ru-RU', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).replace(/\s*г\.$/, '')
+}
+
+export function intakeLabel(intake: { name?: string | null; starts_on: string }): string {
+  const date = intakeDate(intake.starts_on)
+  return intake.name?.trim() ? `${intake.name.trim()} — ${date}` : `Экспедиция от ${date}`
+}

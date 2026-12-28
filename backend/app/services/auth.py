@@ -5,6 +5,8 @@ Refresh-токены — эфемерное состояние, живут в Re
 (logout) и ротацию (на /refresh старый jti удаляется, выдаётся новый).
 Access-токены stateless — нигде не хранятся.
 """
+from uuid import uuid4
+
 from app.core.config import settings
 from app.core.redis import redis_client
 from app.core.security import create_access_token, create_refresh_token
@@ -30,9 +32,10 @@ async def revoke_refresh(jti: str) -> None:
     await redis_client.delete(_key(jti))
 
 
-async def issue_token_pair(user_id: int) -> TokenPair:
+async def issue_token_pair(user_id: int, sid: str | None = None) -> TokenPair:
     """Выдать access+refresh и занести refresh в белый список. Общая для login и refresh."""
-    access = create_access_token(user_id)
-    refresh, jti = create_refresh_token(user_id)
+    sid = sid or str(uuid4())
+    access = create_access_token(user_id, {"sid": sid})
+    refresh, jti = create_refresh_token(user_id, sid)
     await store_refresh(jti, user_id)
     return TokenPair(access_token=access, refresh_token=refresh)

@@ -18,6 +18,7 @@ from app.schemas.task import (
     TaskWithStatusOut,
 )
 from app.services import stream as stream_service
+from app.services.expedition_scope import selected_intake, task_in_expedition
 from app.services.graduation import is_graduated
 from app.services.media import (
     presign_asset_urls,
@@ -178,6 +179,9 @@ async def get_task_list(
     """
     now = datetime.now(UTC)
 
+    if selected_intake(session) is not None:
+        intake_id = selected_intake(session)
+
     # Видимые задачи: админ видит ВСЕ неудалённые (он модератор и автор — иначе
     # созданная им individual-задача, где он не адресат, выпала бы из его списка).
     # Участник: common ∪ (individual, где у него есть назначение).
@@ -229,26 +233,7 @@ async def get_task_list(
             # закрыт внутри _visible_common_where, здесь добиваем остальные типы.
             where.append(published_where())
     elif intake_id is not None:
-        cohort_assignee = exists(
-            select(1)
-            .select_from(TaskAssignment)
-            .join(User, User.id == TaskAssignment.user_id)
-            .where(TaskAssignment.task_id == Task.id, User.intake_id == intake_id)
-        )
-        any_assignee = exists(
-            select(1).where(TaskAssignment.task_id == Task.id)
-        )
-        where.append(
-            or_(
-                and_(
-                    Task.type.in_(("common", "structure")),
-                    or_(Task.intake_id.is_(None), Task.intake_id == intake_id),
-                ),
-                and_(
-                    Task.type.not_in(("common", "structure")), or_(cohort_assignee, ~any_assignee)
-                ),
-            )
-        )
+        where.append(task_in_expedition(intake_id))
     stmt = (
         select(Task)
         .where(*where)

@@ -494,6 +494,7 @@ export interface PlanPublicOut {
 /** Набор (когорта): дата старта задаёт начало окна Динамики.
  * `ends_on` — дата закрытия окна: после неё Динамика становится read-only архивом (ARG-96). */
 export interface IntakeOut {
+  name: string | null
   id: number
   starts_on: string
   ends_on: string

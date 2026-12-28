@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useUiStore } from '../../stores/ui'
 import { activePlatformIntake } from '../../lib/intakes'
 import { Link } from 'react-router-dom'
 import {
@@ -177,7 +178,8 @@ export function AdminTasks() {
   // null — фильтр не трогали: активный поток. 'all' — все потоки. 'cross' —
   // только кросс-потоковые (intake_id IS NULL).
   const [intakeFilter, setIntakeFilter] = useState<number | 'all' | 'cross' | null>(null)
-  const selectedIntake = intakeFilter ?? activeIntake?.id ?? 'all'
+  const currentIntake = useUiStore((s) => s.adminCurrentIntakeId)
+  const selectedIntake = intakeFilter ?? currentIntake ?? 'all'
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all')
   const [query, setQuery] = useState('')
 
