@@ -10,6 +10,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { IconFlame } from '../../components/icons'
 import { Spinner } from '../../components/Spinner'
 import { useIsOfflineEmpty, useIsOfflineFailure } from '../../hooks/useOfflineEmpty'
+import { notificationText } from '../app/notificationText'
 import { useAuth } from '../auth/AuthContext'
 import type { Element } from '../../lib/types'
 import { plural } from '../../lib/format'
@@ -245,14 +246,18 @@ export function DashboardScreen() {
               </EmptyState>
             ) : (
               <div className={styles.list}>
-                {data.notifications.map((n) => (
-                  <div key={n.id} className={styles.item}>
-                    <span className={styles.itemWhen}>{fmtTime(n.created_at)}</span>
-                    <span className={styles.itemBody}>
-                      <span className={styles.itemTitle}>{n.preview ?? n.title ?? 'Уведомление'}</span>
-                    </span>
-                  </div>
-                ))}
+                {data.notifications.map((n) => {
+                  const { title, action, preview } = notificationText(n)
+                  return (
+                    <div key={n.id} className={styles.item}>
+                      <span className={styles.itemWhen}>{fmtTime(n.created_at)}</span>
+                      <span className={styles.itemBody}>
+                        <span className={styles.itemTitle}>{[title, action].filter(Boolean).join(' ')}</span>
+                        <span className={styles.itemMeta}>{preview}</span>
+                      </span>
+                    </div>
+                  )
+                })}
               </div>
             )}
           </Card>
