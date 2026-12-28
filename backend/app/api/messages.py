@@ -26,9 +26,9 @@ async def _unread_replies_map(
 ) -> dict[int, int]:
     if not root_ids:
         return {}
-    unread = unread_messages(user_id).where(Message.thread_root_id.in_(root_ids)).subquery()
+    unread = unread_messages(user_id).where(Message.thread_root_id.in_(root_ids))
     rows = await session.execute(
-        select(unread.c.thread_root_id, func.count()).group_by(unread.c.thread_root_id)
+        unread.with_only_columns(Message.thread_root_id, func.count()).group_by(Message.thread_root_id)
     )
     return {
         root_id: count for root_id, count in rows.all() if root_id is not None

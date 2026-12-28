@@ -204,9 +204,9 @@ async def _select_visible_rooms(session: AsyncSession, current_user: User) -> li
 async def _load_unread_counts(
     session: AsyncSession, room_ids: list[int], current_user: User
 ) -> dict[int, int]:
-    unread = unread_messages(current_user.id).where(Message.room_id.in_(room_ids)).subquery()
+    unread = unread_messages(current_user.id).where(Message.room_id.in_(room_ids))
     unread_rows = await session.execute(
-        select(unread.c.room_id, func.count()).group_by(unread.c.room_id)
+        unread.with_only_columns(Message.room_id, func.count()).group_by(Message.room_id)
     )
     return {room_id: count for room_id, count in unread_rows.all()}
 

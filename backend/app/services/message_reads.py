@@ -6,7 +6,7 @@ from app.models.message import Message
 from app.models.room import RoomMember, RoomReadRanges
 
 
-def unread_messages(user_id: int) -> Select[tuple[int, int, int | None]]:
+def unread_messages(user_id: int) -> Select[int, int, int | None]:
     root = aliased(Message)
     return (
         select(Message.id, Message.room_id, Message.thread_root_id)
