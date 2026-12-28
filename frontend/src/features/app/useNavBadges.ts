@@ -4,15 +4,15 @@ import { useRooms } from '../../api/rooms'
 import { useTasks } from '../../api/tasks'
 import { useUiStore } from '../../stores/ui'
 import { useAuth } from '../auth/AuthContext'
-import { isRoomInIntake, isGrottoRoom } from '../chat/util'
+import { isGrottoRoom, isRoomInIntake } from '../chat/util'
 import { findNewsRoom } from './newsRoom'
 
 export interface NavBadges {
-  chats: number // Σ непрочитанных по личкам и группам
-  channels: number // Σ по каналам (кроме новостей)
+  chats: number // лички и группы с непрочитанными
+  channels: number // дневники и каналы с непрочитанными, кроме новостей
   news: number // непрочитанные в новостном канале
   rubka: number // общий бейдж «Рубки» = chats + channels
-  torch: number // непрочитанные в чатах раздела «Грот» (torch_scope), только когда раздел открыт
+  torch: number // чаты «Грота» с непрочитанными, когда раздел открыт
   tasks: number // задачи, требующие внимания (attention_count из GET /api/tasks)
 }
 
@@ -36,11 +36,12 @@ export function useNavBadges(): NavBadges {
     const roomIntakeId = isAdmin ? currentIntakeId : user?.intake_id ?? null
     // Бейдж относится к тому разделу, в котором показывается комната.
     for (const r of rooms ?? []) {
+      if (r.is_news || r.unread_count <= 0) continue
       const intakeFilter = r.type === 'channel' && !isAdmin ? null : roomIntakeId
-      if (r.is_news || !isRoomInIntake(r, intakeFilter, user?.id, adminUsers)) continue
-      if (isGrottoRoom(r, user)) torch += r.unread_count
-      else if (r.type === 'dm' || r.type === 'group') chats += r.unread_count
-      else if (r.type === 'channel') channels += r.unread_count
+      if (!isRoomInIntake(r, intakeFilter, user?.id, adminUsers)) continue
+      if (isGrottoRoom(r, user)) torch += 1
+      else if (r.type === 'dm' || r.type === 'group') chats += 1
+      else if (r.type === 'channel') channels += 1
     }
     // Админ задачи не выполняет — бейдж «Задачи» для него всегда пуст.
     const taskBadge = isAdmin ? 0 : (tasks?.attention_count ?? 0)
