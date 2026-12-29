@@ -284,15 +284,6 @@ async def test_outsider_cannot_see_stream(
     ).status_code == 403
 
 
-async def test_observer_is_denied(client: AsyncClient, make_user: MakeUser) -> None:
-    _admin_headers, _users, _hdrs, task_id = await _setup(client, make_user)
-    observer = await make_user(is_observer=True)
-
-    headers = await _headers(client, observer)
-    resp = await client.get(f"/api/tasks/{task_id}/stream", headers=headers)
-    assert resp.status_code == 403
-
-
 async def test_draft_is_private_until_the_whole_pair_submitted(
     client: AsyncClient, make_user: MakeUser
 ) -> None:

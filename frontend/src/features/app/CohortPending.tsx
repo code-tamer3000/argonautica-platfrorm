@@ -12,12 +12,12 @@ import styles from './appshell.module.css'
 export function CohortPending({ startsOn }: { startsOn: string }) {
   const days = Math.max(0, differenceInCalendarDays(new Date(startsOn), new Date()))
   return (
-    <div className={`center grow col ${styles.observerBlocked}`}>
-      <span className={styles.observerBlockedIcon} aria-hidden>
+    <div className={`center grow col ${styles.accessNotice}`}>
+      <span className={styles.accessNoticeIcon} aria-hidden>
         <IconCalendar />
       </span>
-      <h2 className={styles.observerBlockedTitle}>Экспедиция ещё не началась</h2>
-      <p className={styles.observerBlockedText}>
+      <h2 className={styles.accessNoticeTitle}>Экспедиция ещё не началась</h2>
+      <p className={styles.accessNoticeText}>
         До начала Экспедиции осталось {days} {plural(days, ['день', 'дня', 'дней'])}.
         Этот раздел откроется в день старта.
       </p>

@@ -4,19 +4,17 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, require_ongoing_participant
+from app.api.deps import get_current_active_user, require_not_graduated
 from app.db.session import get_session
 from app.models.user import User
 from app.schemas.journal import JournalStructureOut, MyDynamicsOut, PardonRequest, RecentDay
 from app.services import dynamics, journal
 
-# Динамика (личный дневник/журнал ДЗ) — активность участника; наблюдателю закрыта,
-# а выпускнику (graduated_at) исчезает целиком: экспедиция пройдена, считать больше
-# нечего.
+# Динамика доступна до выпуска.
 router = APIRouter(
     prefix="/api/dynamics",
     tags=["dynamics"],
-    dependencies=[Depends(require_ongoing_participant)],
+    dependencies=[Depends(require_not_graduated)],
 )
 
 

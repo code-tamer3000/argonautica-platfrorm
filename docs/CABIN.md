@@ -7,7 +7,7 @@ Private psychological journaling. Three subkinds (`kind`): `diary` (emotion diar
 
 ## Access — granted, not default-on
 
-- Personal endpoints `/api/cabin/{kind}` sit behind `require_cabin_access`. The section is closed while `users.can_access_cabin = false` (admin has access always). **Observers** (`users.is_observer`, see [AUTH.md](AUTH.md)) are refused even if `can_access_cabin` was granted — `require_cabin_access` checks `is_observer` first.
+- Personal endpoints `/api/cabin/{kind}` sit behind `require_cabin_access`. The section is closed while `users.can_access_cabin = false` (admin has access always).
 - Admin grants via `PATCH /api/admin/users/{id}` (`can_access_cabin=true`); the false→true transition sends a `cabin_granted` notification (click → `/cabin`). See [AUTH.md](AUTH.md), [NOTIFICATIONS.md](NOTIFICATIONS.md).
 - Frontend hides the nav item and the `/cabin` route without access.
 
@@ -18,7 +18,7 @@ Private psychological journaling. Three subkinds (`kind`): `diary` (emotion diar
 - Admin read-only review: `/api/cabin/admin/users` (participants who have entries, with `total`, for the admin picker) and `/api/cabin/admin/{kind}?user_id=` (a participant's entries), under `require_cabin_review`. Admins see all intakes; non-admins need
   `can_view_cabin_entries=true` and a non-null `intake_id`. Both queries enforce
   equality with the viewer’s current intake in SQL, including when `user_id` is supplied.
-  Observers are refused. This grant never permits editing or deleting others’ entries.
+  This grant never permits editing or deleting others’ entries.
 - Admins manage the independent `can_view_cabin_entries` flag through the user editor.
   It defaults to false. `/cabin` is visible with either cabin permission: users with
   both see “Мои записи / Записи участников”; review-only users see the participant

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, require_participant
+from app.api.deps import get_current_active_user
 from app.db.session import get_session
 from app.models.notification import Notification
 from app.models.user import User
@@ -22,11 +22,10 @@ from app.services.notifications import (
 )
 from app.services.visibility import is_torch_hidden
 
-# Наблюдателю уведомления не адресуются (нет чата/задач/ответов) — весь роутер закрыт.
 router = APIRouter(
     prefix="/api/notifications",
     tags=["notifications"],
-    dependencies=[Depends(require_participant)],
+    dependencies=[Depends(get_current_active_user)],
 )
 
 @router.get("", response_model=NotificationListOut)

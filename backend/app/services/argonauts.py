@@ -2,11 +2,8 @@
 
 Правила выдачи списка и профиля:
   - состав ростера = ВСЕ участники того же intake, включая самого смотрящего
-    (ARG-119: своя плитка нужна фронту, чтобы подсветить её обводкой) и
-    наблюдателей — это ДВЕ независимые группы наблюдателей (флаг `is_observer`
-    ставится за 5 пропусков, тариф `OBSERVER_TARIFF_NAME` покупается с самого
-    начала), обе показываются одной секцией «Наблюдатели» в самом низу
-    (`is_observer` в ответе — объединение обоих признаков, а не колонка БД);
+    (ARG-119: фронт подсвечивает свою плитку) и держателей тарифа «Наблюдатель»,
+    которые идут последней секцией;
     админы в ростере ЕСТЬ (отдельная секция, теперь ПЕРВАЯ), но без карточки
     задач — у них их нет по построению; ARG-112 «дневники» правило (только
     поток, без рангового каскада тарифа ARG-110) по-прежнему определяет КОГО
@@ -49,11 +46,7 @@
     в ключ `roster`, её состав/сортировка не изменились. Та же кросс-интейк
     видимость открывает `GET /api/argonauts/{user_id}` для чужого потока, если
     ОБЕ стороны — члены клуба (см. `get_argonaut`).
-Наблюдателю раздел закрыт целиком (`require_participant`), как Задачи/Рубка.
-Держателю самого дешёвого тарифа (`CHEAP_TARIFF_NAME`) раздел закрыт целиком тоже
-(`_deny_cheap_tariff`) — раньше он только не отображался в ростере как объект, но
-сам открывал список; теперь не открывает вовсе (симметрично с тем, что ему закрыты
-«Все дневники», см. `is_cheap_tariff`).
+Держателю тарифа «Наблюдатель» раздел закрыт (`_deny_cheap_tariff`).
 """
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -91,10 +84,6 @@ VISIBLE_TASK_STATUSES = ("accepted", "submitted")
 # Экспедицию» (см. docstring модуля). Единственный на платформе матчинг
 # бизнес-контента по заголовку — задача не размечена флагом в БД.
 EXPEDITION_FEAT_TASK_TITLE = "Освобождаем оперативку"
-
-# Держатели этого тарифа — вторая группа наблюдателей рядом с флагом is_observer
-# (см. docstring модуля). Тот же тариф — см. `app/services/visibility.py`.
-OBSERVER_TARIFF_NAME = CHEAP_TARIFF_NAME
 
 
 def _scope_intake_id(current_user: User, intake_id: int | None) -> int | None:
@@ -144,39 +133,32 @@ def _completed_common_where(
 
 async def _roster(
     session: AsyncSession, scope_intake_id: int | None
-) -> tuple[list[User], set[int], dict[int, int]]:
+) -> tuple[list[User], dict[int, int]]:
     """Состав + порядок (админы, участники по рангу тарифа, наблюдатели хвостом),
-    множество id наблюдателей и ранги тарифов потока (`cohort_plan_ranks`) — фронт
+    ранги тарифов потока (`cohort_plan_ranks`) — фронт
     режет на секции по соседним элементам, ранги сам не пересчитывает (см. модуль).
     Ранги отдаём наружу, а не только используем для сортировки — `get_argonaut`
     считает по ним `can_message`, второй одинаковый запрос не нужен."""
     if scope_intake_id is None:
-        return [], set(), {}
+        return [], {}
     rows = await session.execute(
         select(User).where(User.intake_id == scope_intake_id)
     )
     users = list(rows.scalars().all())
-    # Держатель тарифа «Наблюдатель» без флага — тоже наблюдатель для ростера;
-    # без тарифа (plan_id IS NULL) — НЕ наблюдатель.
     observer_plan_ids = set(
         (
-            await session.execute(select(Plan.id).where(Plan.name == OBSERVER_TARIFF_NAME))
+            await session.execute(select(Plan.id).where(Plan.name == CHEAP_TARIFF_NAME))
         ).scalars()
     )
-    observer_ids = {
-        u.id
-        for u in users
-        if u.is_observer or (u.plan_id is not None and u.plan_id in observer_plan_ids)
-    }
     ranks = await cohort_plan_ranks(session, scope_intake_id)
     users.sort(
         key=lambda u: (
-            0 if u.role == "admin" else (2 if u.id in observer_ids else 1),
+            0 if u.role == "admin" else (2 if u.plan_id in observer_plan_ids else 1),
             user_rank(u, ranks),
             u.display_name,
         )
     )
-    return users, observer_ids, ranks
+    return users, ranks
 
 
 async def _torch_roster(session: AsyncSession) -> list[User]:
@@ -314,7 +296,6 @@ def _tile(
     plans: dict[int, str],
     *,
     tasks_done: int = 0,
-    is_observer: bool = False,
 ) -> ArgonautOut:
     return ArgonautOut(
         id=user.id,
@@ -325,7 +306,6 @@ def _tile(
         plan_id=user.plan_id,
         plan_name=plans.get(user.plan_id) if user.plan_id is not None else None,
         tasks_done=tasks_done,
-        is_observer=is_observer,
     )
 
 
@@ -334,7 +314,7 @@ async def list_argonauts(
 ) -> ArgonautsListOut:
     """Загрузить карточки ростера и, для члена клуба, секцию «Факел»."""
     scope = _scope_intake_id(current_user, intake_id)
-    users, observer_ids, _ = await _roster(session, scope)
+    users, _ = await _roster(session, scope)
     torch_users = await _torch_roster(session) if current_user.torch_unlocked else []
     all_users = [*users, *torch_users]
     media_ids = {u.avatar_media_id for u in all_users if u.avatar_media_id is not None}
@@ -351,7 +331,7 @@ async def list_argonauts(
             else None
         ),
         roster=[
-            _tile(u, signed, plans, tasks_done=done.get(u.id, 0), is_observer=u.id in observer_ids)
+            _tile(u, signed, plans, tasks_done=done.get(u.id, 0))
             for u in users
         ],
     )
@@ -406,7 +386,6 @@ def _profile(
     signed: dict[int, str],
     plans: dict[int, str],
     *,
-    is_observer: bool,
     diary_room_id: int | None,
     tasks: list[ArgonautTaskOut],
     expedition_feat: tuple[int | None, str | None, str | None],
@@ -423,7 +402,6 @@ def _profile(
         plan_id=user.plan_id,
         plan_name=plans.get(user.plan_id) if user.plan_id is not None else None,
         tasks_done=sum(1 for task in tasks if task.status == "accepted"),
-        is_observer=is_observer,
         diary_room_id=diary_room_id,
         tasks=tasks,
         expedition_feat=feat_body,
@@ -439,7 +417,7 @@ async def get_argonaut(
 ) -> ArgonautDetailOut | None:
     """Загрузить видимый профиль или вернуть None, если он недоступен."""
     scope = _scope_intake_id(current_user, intake_id)
-    roster, observer_ids, ranks = await _roster(session, scope)
+    roster, ranks = await _roster(session, scope)
     user = next((u for u in roster if u.id == user_id), None)
     if user is None and current_user.torch_unlocked:
         # ARG-165: секция «Факел» кросс-интейк — член клуба может открыть
@@ -500,7 +478,6 @@ async def get_argonaut(
         user,
         signed,
         plans,
-        is_observer=user.id in observer_ids,
         diary_room_id=diary_rooms.get(user.id),
         tasks=tasks,
         expedition_feat=expedition_feat,

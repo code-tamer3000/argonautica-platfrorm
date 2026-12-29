@@ -33,7 +33,6 @@ function Shell() {
   const location = useLocation()
   const badges = useNavBadges()
   const accessCtx = useAccessContext()
-  const isObserver = accessCtx.isObserver
 
   // Для подсветки нава: /news резолвится в /chats/:id или /diaries/:id, и без
   // знания id новостной комнаты её адрес неотличим от обычной (см. routes.tsx).
@@ -148,7 +147,7 @@ function Shell() {
           {accessCtx.isAdmin && <ExpeditionSelect header />}
         </span>
         <div className={styles.headerActions}>
-          {!isObserver && <NotificationBell />}
+          <NotificationBell />
           <ProfileMenu />
         </div>
       </header>
@@ -217,9 +216,9 @@ function Shell() {
           </Routes>
         </main>
       </div>
-      {!isObserver && <WelcomePopup />}
-      {!isObserver && <LimboPopup />}
-      {!isObserver && <GraduationPopup />}
+      <WelcomePopup />
+      <LimboPopup />
+      <GraduationPopup />
       <GlobalPlayer />
       <Toasts />
     </div>

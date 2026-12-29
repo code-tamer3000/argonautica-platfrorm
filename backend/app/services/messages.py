@@ -87,7 +87,6 @@ async def assert_can_post(
     (forward_message проверяет ЦЕЛЕВУЮ комнату теми же правилами, что получатель
     обычного сообщения)."""
     await assert_room_access(session, room, user)
-    # Наблюдатель не пишет никуда (в т.ч. в новости).
     await assert_can_write(session, room, user)
     # Не-навигатор-админ, пишущий первым, снимает одностороннее dm-ограничение
     # собеседнику навсегда (см. unlock_dm_by_admin_message).

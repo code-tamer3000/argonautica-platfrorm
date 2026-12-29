@@ -313,8 +313,6 @@ async def load_room_list(
     session: AsyncSession, current_user: User
 ) -> list[tuple[Room, RoomReadData]]:
     """Видимые комнаты по последнему сообщению и данные для ответа."""
-    if current_user.is_observer:
-        return []
     ranks: dict[int, int] = {}
     if current_user.role != "admin":
         ranks = await cohort_plan_ranks(session, current_user.intake_id)
@@ -326,11 +324,6 @@ async def load_personal_channel(
     session: AsyncSession, current_user: User
 ) -> tuple[Room, RoomReadData]:
     """Личный канал без счётчика, тарифа владельца и прочего обогащения."""
-    # Наблюдателю чат недоступен целиком (в т.ч. свой личный канал/Динамика).
-    if current_user.is_observer:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "Observer mode: chat is not available for you"
-        )
     room = (
         await session.execute(
             select(Room).where(

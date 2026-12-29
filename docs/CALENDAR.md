@@ -14,8 +14,6 @@ visible to every plan of the intake.
 > intake/plan isolation. The column still exists in the DB (expand/contract) but the
 > code no longer reads or writes it.
 
-> **Observers** (`users.is_observer`, see [AUTH.md](AUTH.md)) have no calendar access: the whole `/api/calendar` router is behind `require_participant` → 403.
-
 > **Cohort not started yet** (`today < intake.starts_on`, ARG-106): the Calendar screen is replaced client-side with a "N days until start" placeholder — same frontend-only gate as Рубка, see [ROOMS.md](ROOMS.md) and [DATA_MODEL.md](DATA_MODEL.md) "Cohort-pending gate". No API-level block.
 
 ## Endpoints

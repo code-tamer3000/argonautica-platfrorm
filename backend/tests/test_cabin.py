@@ -256,14 +256,11 @@ async def test_review_is_scoped_and_read_only(
         assert (await client.get(url, headers=hr)).status_code == 403
 
 
-async def test_review_requires_intake_and_blocks_observers(
+async def test_review_requires_intake(
     client: AsyncClient, make_user: MakeUser, session: AsyncSession,
 ) -> None:
-    reviewer = await make_user(can_view_cabin_entries=True, is_observer=True)
+    reviewer = await make_user(can_view_cabin_entries=True)
     headers = await _headers(client, reviewer)
-    for url in ("/api/cabin/admin/users", "/api/cabin/admin/diary"):
-        assert (await client.get(url, headers=headers)).status_code == 403
-    reviewer.is_observer = False
     reviewer.intake_id = None
     await session.commit()
     for url in ("/api/cabin/admin/users", "/api/cabin/admin/diary"):

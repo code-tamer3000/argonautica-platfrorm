@@ -236,7 +236,6 @@ def _news_recipient_filter(intake_id: int | None) -> ColumnElement[bool]:
         User.intake_id.is_not(None),
         User.intake_id == intake_id,
         User.role == "participant",
-        User.is_observer.is_(False),
     )
 
 
@@ -288,16 +287,14 @@ async def _mention_recipient_ids(
     if not usernames:
         return []
     rows = await session.execute(
-        select(User.id, User.username, User.is_observer).where(
+        select(User.id).where(
             func.lower(User.username).in_(usernames)
         )
     )
     allowed = await _room_user_ids(session, room)
     result: list[int] = []
-    for uid, _username, is_observer in rows.all():
+    for uid in rows.scalars():
         if uid == message.sender_id:
-            continue
-        if is_observer:  # у наблюдателя нет ленты уведомлений
             continue
         if allowed is not None and uid not in allowed:
             continue
@@ -487,10 +484,9 @@ async def broadcast_admin(
     глотаем — это явное действие админа, ему важно знать результат. Возвращает
     число адресатов.
     """
-    # Наблюдателей исключаем: ленты уведомлений у них нет (пассивный доступ).
     users = (
         await session.execute(
-            select(User.id, User.settings).where(User.is_observer.is_(False))
+            select(User.id, User.settings)
         )
     ).tuples().all()
     preview = _preview(body)
@@ -613,7 +609,7 @@ async def notify_task_comment(
     """Комментарий администратора к сдаче: колокольчик и push её владельцу."""
     try:
         user = await session.get(User, user_id)
-        if user is None or user.is_observer:
+        if user is None:
             return
         row = Notification(user_id=user_id, kind="task_comment", task_id=task_id)
         session.add(row)

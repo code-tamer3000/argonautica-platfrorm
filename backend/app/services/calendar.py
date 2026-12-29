@@ -195,7 +195,7 @@ async def _present_events(
                 submitted_by_task[tid] = submitted
                 assigned_by_task[tid] = total
             # Знаменатель: individual/pair/stream → число адресатов; common →
-            # участники, кому она видна (поток+тариф ARG-96, без наблюдателей).
+            # участники, кому она видна (поток+тариф ARG-96).
             task_rows = list(
                 (
                     await session.execute(select(Task).where(Task.id.in_(task_ids)))

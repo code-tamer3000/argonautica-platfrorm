@@ -23,7 +23,7 @@ class Conn:
         self.websocket = websocket
         self.user = user
         self.subscribed: set[int] = set()
-        # Снимок на момент коннекта (ARG-115), как is_observer/graduated_at на user —
+        # Снимок на момент коннекта (ARG-115), как graduated_at на user —
         # смена тарифа посреди сессии подхватится на переподключении, не раньше.
         self.is_cheap_tariff = is_cheap_tariff
 

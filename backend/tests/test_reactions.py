@@ -177,14 +177,13 @@ async def test_unreact_when_not_reacted(
     assert resp.status_code == 404
 
 
-async def test_observer_and_graduate_cannot_react(
+async def test_graduate_cannot_react_in_regular_room(
     client: AsyncClient,
     make_user: MakeUser,
     make_room: MakeRoom,
     add_membership: AddMembership,
 ) -> None:
     owner = await make_user()
-    observer = await make_user(is_observer=True)
     graduate = await make_user(graduated_at=datetime.now(UTC))
     room = await make_room(created_by=owner.id)
     await add_membership(room.id, owner.id, "owner")
@@ -192,12 +191,6 @@ async def test_observer_and_graduate_cannot_react(
     headers = await _headers(client, owner)
 
     msg = await _send(client, headers, room.id, content="m")
-
-    observer_resp = await client.post(
-        f"/api/rooms/{room.id}/messages/{msg['id']}/reaction",
-        headers=await _headers(client, observer),
-    )
-    assert observer_resp.status_code == 403
 
     graduate_resp = await client.post(
         f"/api/rooms/{room.id}/messages/{msg['id']}/reaction",

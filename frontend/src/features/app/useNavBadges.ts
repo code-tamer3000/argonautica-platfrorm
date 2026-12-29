@@ -22,12 +22,10 @@ export interface NavBadges {
 export function useNavBadges(): NavBadges {
   const { user } = useAuth()
   const isAdmin = user?.role === 'admin'
-  const isObserver = !!user?.is_observer
   const { data: rooms } = useRooms()
   const currentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
   const adminUsers = useAdminUsersMap(isAdmin && currentIntakeId != null)
-  // Наблюдателю задачи закрыты — эндпоинт не дёргаем (иначе 403), бейдж всё равно скрыт.
-  const { data: tasks } = useTasks({ enabled: !isObserver })
+  const { data: tasks } = useTasks()
   return useMemo(() => {
     let chats = 0
     let channels = 0
