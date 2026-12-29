@@ -1,8 +1,9 @@
-"""Drop the unused observer flag after all processes run the ARG-195 cleanup."""
+"""Record the first ARG-195 release without changing the user schema.
 
-import sqlalchemy as sa
-
-from alembic import op
+Staging already recorded this revision when it dropped the observer column.
+Keep the revision ID so Alembic can upgrade that database. Environments
+applying it for the first time retain the column for the previous release.
+"""
 
 revision = "df37a48d2b19"
 down_revision = "c73d5b8a1124"
@@ -11,11 +12,8 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.drop_column("users", "is_observer")
+    pass
 
 
 def downgrade() -> None:
-    op.add_column(
-        "users",
-        sa.Column("is_observer", sa.Boolean(), nullable=False, server_default=sa.false()),
-    )
+    pass
