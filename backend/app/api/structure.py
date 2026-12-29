@@ -23,7 +23,11 @@ from app.services.tasks import (
 from app.ws import schemas as ws_schemas
 from app.ws.pubsub import publish_user_event
 
-router = APIRouter(prefix="/api/tasks", tags=["tasks"], dependencies=[Depends(get_current_active_user)])
+router = APIRouter(
+    prefix="/api/tasks",
+    tags=["tasks"],
+    dependencies=[Depends(get_current_active_user)],
+)
 
 
 @router.post("/{task_id}/entries", status_code=201, response_model=SubmissionOut)

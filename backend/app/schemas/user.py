@@ -93,8 +93,8 @@ class UserOut(BaseModel):
     can_access_cabin: bool
     can_view_cabin_entries: bool
     is_navigator: bool = False
-    # Держатель самого дешёвого тарифа (`CHEAP_TARIFF_NAME`, ARG-114): видит только свой личный дневник, не «Все дневники» —
-    # фронт использует флаг, чтобы сразу открыть его, не показывая список.
+    # Для держателя тарифа «Наблюдатель» фронт сразу открывает личный дневник
+    # (ARG-114).
     is_cheap_tariff: bool = False
     # Ждём выпускную анкету — фронт перекрывает платформу её экраном (AuthGuard).
     survey_required: bool = False
