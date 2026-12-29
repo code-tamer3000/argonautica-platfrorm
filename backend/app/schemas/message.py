@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.media import AttachmentOut, PlaylistOut
 
@@ -201,3 +201,12 @@ class ReadStateOut(BaseModel):
     room_id: int
     last_read_message_id: int | None
     unread_count: int
+
+
+class VisibleMessages(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=100)
+
+
+class UnreadMessage(BaseModel):
+    id: int
+    thread_root_id: int | None

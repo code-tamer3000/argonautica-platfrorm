@@ -30,9 +30,9 @@
 - `thread_root_id = X` → a reply under root X.
 - **Flatness rule:** a reply never points at another reply. When replying to a message that is itself a reply, use its `thread_root_id`, not its `id`. No nesting by construction.
 - **Denormalization:** `reply_count` and `last_reply_at` on the root, updated when a reply is added (show "N replies" without recount).
-- **`unread_reply_count`** on each feed root — replies with `id > viewer.last_read_message_id` (computed at read time in `list_messages`, one grouped query per page; 0 elsewhere). Drives the "N новых" badge on the thread button.
+- **`unread_reply_count`** on each feed root — unseen live replies from other senders (computed at read time in `list_messages`, one grouped query per page; 0 elsewhere). Drives the "N новых" badge on the thread button.
 - Open thread query: `thread_root_id = <root id>` (plus the root itself).
-- **UI:** threads expand inline in the feed (accordion under the root), not in a side drawer. The "Тред · N · M новых" button toggles it; a long branch shows the last few replies with a "показать ещё" control. There is **no separate thread composer** — replying in a thread reuses the room's **main composer** in thread mode: a context bar above it holds **«Свернуть тред · N»** (collapses the branch + exits reply mode — always reachable without scrolling up) and the root snippet. Opening a thread scrolls the feed so the branch end + composer are in view. Attachments/stickers/voice all work; it sends with `reply_to_message_id = root id` (keeps the branch flat) via the direct mutate path (not the outbox — thread replies don't live in the room's optimistic feed). Thread replies are allowed even where top-level posting is not (comments in a news/read-only channel). Live via the same `message.new` → thread-query invalidation. The message action menu's entry point is **«Ответить в тред»** (distinct from the top **«Ответить»** item, which is a quote reply — see below).
+- **UI:** threads expand inline in the feed (accordion under the root), not in a side drawer. The "Тред · N · M новых" button toggles it; a long branch opens around the first unread reply with the preceding reply visible. Fully read branches show the latest five. There is **no separate thread composer** — replying in a thread reuses the room's **main composer** in thread mode: a context bar above it holds **«Свернуть тред · N»** (collapses the branch + exits reply mode — always reachable without scrolling up) and the root snippet. Attachments/stickers/voice all work; it sends with `reply_to_message_id = root id` (keeps the branch flat) via the direct mutate path (not the outbox — thread replies don't live in the room's optimistic feed). Thread replies are allowed even where top-level posting is not (comments in a news/read-only channel). Live via the same `message.new` → thread-query invalidation. The message action menu's entry point is **«Ответить в тред»** (distinct from the top **«Ответить»** item, which is a quote reply — see below).
 
 ## Quotes (reply with quote, Telegram-style)
 
@@ -49,10 +49,8 @@ A second, lighter way to reply — **orthogonal to threads**, not a replacement.
 
 ## Read receipts (no per-message table)
 
-- Derived from one number, `room_members.last_read_message_id`, using monotonic `messages.id`:
-  - unread for a user in a room = messages with `id > last_read_message_id`.
-  - who read message M = members with `last_read_message_id >= M.id`.
-- Reading a room moves the cursor forward (only forward). For channels the row is created lazily. Closes both the unread counter and the "seen" ticks with one mechanism. `unread_count` appears in the room list.
+- The legacy room cursor covers previously read history. The client posts batches of up to 100 visible message IDs to `POST /api/rooms/{room_id}/read-visible`. PostgreSQL merges those IDs into a multirange per viewer and room atomically. Reading a later message leaves gaps in the feed and other threads unread.
+- `GET /api/rooms/{room_id}/unread` returns the remaining live messages from other people in feed order, with the root ID for replies. The UI uses this index to reopen a thread at its reading boundary and to count unread messages above the viewport. The jump loads older feed pages and opens the target thread when needed.
 
 ## Pins
 

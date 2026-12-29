@@ -29,6 +29,7 @@ function quoteFallbackLabel(kind: QuoteKind): string {
 }
 
 interface Props {
+  unreadReplyCount?: number
   msg: MessageOut
   continuation: boolean
   author?: PublicUserOut
@@ -66,6 +67,7 @@ interface Props {
 // Требует стабильных колбэков от родителя (см. ChatPane useCallback).
 function MessageItemInner({
   msg,
+  unreadReplyCount = msg.unread_reply_count,
   continuation,
   author,
   forwardedFrom,
@@ -356,8 +358,8 @@ function MessageItemInner({
           >
             <IconChevronDown size={15} className={styles.threadLinkChevron} />
             {threadOpen ? 'Свернуть' : `Тред · ${msg.reply_count}`}
-            {!threadOpen && msg.unread_reply_count > 0 && (
-              <span className={styles.threadLinkNew}>{msg.unread_reply_count} новых</span>
+            {!threadOpen && unreadReplyCount > 0 && (
+              <span className={styles.threadLinkNew}>{unreadReplyCount} новых</span>
             )}
           </button>
         )}

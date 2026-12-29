@@ -114,13 +114,27 @@ async def mark_message_notifications_read(
         Message.id <= target.id,
         Message.thread_root_id == target.thread_root_id,
     )
+    await _mark_notifications_for_messages(session, user_id, target.room_id,
+                                           Notification.message_id.in_(read_messages))
+
+
+async def mark_visible_notifications_read(
+    session: AsyncSession, user_id: int, room_id: int, ids: list[int]
+) -> None:
+    await _mark_notifications_for_messages(session, user_id, room_id,
+                                           Notification.message_id.in_(ids))
+
+
+async def _mark_notifications_for_messages(
+    session: AsyncSession, user_id: int, room_id: int, matches: ColumnElement[bool]
+) -> None:
     changed_id = await session.scalar(
         update(Notification)
         .where(
             Notification.user_id == user_id,
-            Notification.room_id == target.room_id,
+            Notification.room_id == room_id,
             Notification.read_at.is_(None),
-            Notification.message_id.in_(read_messages),
+            matches,
         )
         .values(read_at=func.now())
         .returning(Notification.id)
