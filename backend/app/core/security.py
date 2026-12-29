@@ -78,11 +78,11 @@ def create_access_token(sub: str | int, extra: dict[str, Any] | None = None) -> 
     )
 
 
-def create_refresh_token(sub: str | int) -> tuple[str, str]:
+def create_refresh_token(sub: str | int, sid: str | None = None) -> tuple[str, str]:
     """Возвращает (token, jti). jti кладётся в Redis для возможности отзыва."""
     jti = str(uuid4())
     token = _encode(
-        {"sub": str(sub), "jti": jti},
+        {"sub": str(sub), "jti": jti, "sid": sid or jti},
         timedelta(days=settings.jwt_refresh_ttl_days),
         REFRESH_TOKEN_TYPE,
     )

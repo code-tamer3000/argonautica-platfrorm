@@ -8,13 +8,15 @@ get_current_user (валидный access + существующий юзер)
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import set_current_user_id
 from app.core.security import ACCESS_TOKEN_TYPE, decode_token
 from app.db.session import get_session
+from app.models.intake import ExpeditionSession
 from app.models.user import User
 from app.services.graduation import assert_not_graduated
 from app.services.limbo import resolve_limbo
@@ -29,6 +31,7 @@ _CREDENTIALS_ERROR = HTTPException(
 
 
 async def get_current_user(
+    request: Request,
     creds: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> User:
@@ -48,6 +51,24 @@ async def get_current_user(
     if user is None:
         raise _CREDENTIALS_ERROR
     # С этого момента запрос опознан — лог наблюдаемости сможет назвать пользователя.
+    sid = payload.get("sid")
+    request.state.expedition_sid = sid
+    if user.role == "admin" and sid:
+        # Hold a shared lock through commit. A switch takes an exclusive lock and
+        # therefore cannot overtake an already accepted mutation.
+        switching = request.url.path == "/api/admin/expedition-context"
+        stmt = select(ExpeditionSession).where(
+            ExpeditionSession.sid == sid, ExpeditionSession.user_id == user.id,
+        )
+        write = request.method not in {"GET", "HEAD", "OPTIONS"}
+        if write:
+            stmt = stmt.with_for_update(read=not switching)
+        context = await session.scalar(stmt)
+        if context:
+            session.info.update(expedition_intake_id=context.intake_id, expedition_viewer=user.id)
+            revision = request.headers.get("X-Expedition-Revision")
+            if write and revision != context.revision:
+                raise HTTPException(409, "Экспедиция изменилась. Откройте раздел заново.")
     set_current_user_id(user.id)
     return user
 

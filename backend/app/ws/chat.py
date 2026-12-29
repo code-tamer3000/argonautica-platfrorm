@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconn
 from app.core.redis import redis_client
 from app.core.security import ACCESS_TOKEN_TYPE, decode_token
 from app.db.session import SessionLocal
+from app.models.intake import ExpeditionSession
 from app.models.user import User
 from app.services.rooms import assert_can_write, assert_room_access, load_room
 from app.services.visibility import is_cheap_tariff
@@ -47,6 +48,13 @@ async def _authenticate(websocket: WebSocket, token: str | None) -> tuple[User, 
         if user is None or user.must_change_password or user.survey_required:
             await websocket.close(code=1008)
             return None
+        sid = payload.get("sid") if user.role == "admin" else None
+        context = await session.get(ExpeditionSession, sid) if sid else None
+        if context and context.revision != websocket.query_params.get("expedition"):
+            await websocket.close(code=1008)
+            return None
+        websocket.state.expedition_sid = sid
+        websocket.state.expedition_revision = context.revision if context else None
         cheap_tariff = await is_cheap_tariff(session, user)
     return user, cheap_tariff
 
@@ -72,6 +80,15 @@ async def _subscribe(conn: Conn, room_id: int) -> None:
     """Подписка с серверной проверкой доступа (членство dm/group, вариант А канала)."""
     async with SessionLocal() as session:
         try:
+            sid = conn.websocket.state.expedition_sid
+            if sid:
+                context = await session.get(ExpeditionSession, sid)
+                if context:
+                    if context.revision != conn.websocket.state.expedition_revision:
+                        raise HTTPException(409, "Экспедиция изменилась")
+                    session.info.update(
+                        expedition_intake_id=context.intake_id, expedition_viewer=conn.user.id,
+                    )
             room = await load_room(session, room_id)
             await assert_room_access(session, room, conn.user)
         except HTTPException as exc:

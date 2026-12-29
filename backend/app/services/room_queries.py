@@ -11,6 +11,7 @@ from app.models.plan import Plan
 from app.models.room import Room, RoomMember, RoomPlan
 from app.models.task import TaskStreamNode
 from app.models.user import User
+from app.services.expedition_scope import room_in_expedition, selected_intake
 from app.services.media import presign_asset_urls
 from app.services.message_reads import unread_messages
 from app.services.room_output import RoomReadData
@@ -183,9 +184,14 @@ async def _select_visible_rooms(session: AsyncSession, current_user: User) -> li
             Room.intake_id.is_(None),
             Room.intake_id == current_user.intake_id,
         )
+    intake = selected_intake(session)
+    expedition_clause = (
+        room_in_expedition(intake, current_user.id) if intake is not None else true()
+    )
     result = await session.execute(
         select(Room)
         .outerjoin(last_message_sq, last_message_sq.c.room_id == Room.id)
+        .where(expedition_clause)
         .where(
             or_(
                 channel_clause,

@@ -15,6 +15,7 @@ class Intake(Base):
     __tablename__ = "intakes"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    name: Mapped[str | None] = mapped_column(Text)
     starts_on: Mapped[date] = mapped_column(Date, nullable=False, unique=True)
     # Дата закрытия набора: внутри [starts_on, ends_on] Динамика идёт как обычно,
     # после — архив только на чтение (см. app/services/graduation.py-style гейт в
@@ -38,3 +39,14 @@ class Intake(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class ExpeditionSession(Base):
+    """Selected intake and stale-form guard for a signed-in administrator."""
+
+    __tablename__ = "expedition_sessions"
+
+    sid: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    intake_id: Mapped[int | None] = mapped_column(ForeignKey("intakes.id", ondelete="SET NULL"))
+    revision: Mapped[str] = mapped_column(Text)

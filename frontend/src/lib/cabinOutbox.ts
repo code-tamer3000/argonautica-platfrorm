@@ -13,11 +13,12 @@
 //   - tempId отрицательный (реальные id из БД всегда > 0) — не конфликтует.
 //   - для update реальный id известен сразу (realId), tempId не нужен —
 //     оптимистично показываем новые данные поверх существующей записи.
-import { http, ApiError } from './apiClient'
+import { http, ApiError, expeditionRevision } from './apiClient'
 import { idbDelete, idbGetAll, idbSet, STORE_CABIN_OUTBOX } from './idb'
 import type { CabinData, CabinEntryOut, CabinKind } from './types'
 
 export interface CabinOutboxItem {
+  expeditionRevision?: string | null
   clientId: string
   kind: CabinKind
   data: CabinData
@@ -85,6 +86,7 @@ export function optimisticCabinEntry(item: CabinOutboxItem): CabinEntryOut {
 // кэш через onEnqueue.
 export function enqueueCabin(kind: CabinKind, data: CabinData, realId?: number): CabinOutboxItem {
   const item: CabinOutboxItem = {
+    expeditionRevision,
     clientId: clientId(),
     kind,
     data,
@@ -140,6 +142,9 @@ async function drain(): Promise<void> {
       if (typeof navigator !== 'undefined' && !navigator.onLine) break
       const item = queue[0]
       try {
+        if ((item.expeditionRevision ?? null) !== expeditionRevision) {
+          throw new ApiError(409, 'Экспедиция изменилась')
+        }
         const real =
           item.realId != null
             ? await http.put<CabinEntryOut>(`/api/cabin/${item.kind}/${item.realId}`, {

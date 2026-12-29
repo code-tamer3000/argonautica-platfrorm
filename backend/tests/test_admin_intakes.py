@@ -303,3 +303,50 @@ async def test_intake_stages_rejects_unknown_task(
         json={"stages": stages},
     )
     assert resp.status_code == 400
+
+
+async def test_expedition_names_and_stale_writes(
+    client: AsyncClient, make_user: MakeUser,
+) -> None:
+    admin = await make_user(role="admin", password="adminpass123")
+    tokens = await login(client, admin.username, "adminpass123")
+    headers = auth_headers(tokens["access_token"])
+    url = "/api/admin/expedition-context"
+    first = await client.get(url, headers=headers)
+    assert first.status_code == 200
+    original = {**headers, "X-Expedition-Revision": first.json()["revision"]}
+    start = await free_starts_on(client, original)
+    for name in ["  Север  ", "   "]:
+        res = await client.post("/api/admin/intakes", headers=original, json={
+            "name": name, "starts_on": start.isoformat(),
+            "ends_on": (start + timedelta(days=14)).isoformat(),
+        })
+        assert res.status_code == 201
+        assert res.json()["name"] == (name.strip() or None)
+        start += timedelta(days=1)
+    intake_id = res.json()["id"]
+    switched = await client.put(url, headers=original, json={"intake_id": intake_id})
+    assert switched.status_code == 200
+    current = {**headers, "X-Expedition-Revision": switched.json()["revision"]}
+    assert (await client.put(url, headers=original, json={"intake_id": None})).status_code == 409
+    create = {"starts_on": start.isoformat(), "ends_on": (start + timedelta(days=7)).isoformat()}
+    stale = await client.post("/api/admin/intakes", headers=original, json=create)
+    assert stale.status_code == 409
+    accepted = await client.post("/api/admin/intakes", headers=current, json=create)
+    assert accepted.status_code == 201
+    refreshed = await client.post(
+        "/api/auth/refresh", json={"refresh_token": tokens["refresh_token"]},
+    )
+    assert refreshed.status_code == 200
+    restored = await client.get(url, headers=auth_headers(refreshed.json()["access_token"]))
+    assert restored.json() == switched.json()
+
+    # A fresh login inherits the preference, then keeps its own context.
+    another = await login(client, admin.username, "adminpass123")
+    other = auth_headers(another["access_token"])
+    assert (await client.get(url, headers=other)).json()["intake_id"] == intake_id
+    assert (await client.put(url, headers=current, json={"intake_id": None})).status_code == 200
+    assert (await client.get(url, headers=other)).json()["intake_id"] == intake_id
+    latest = await login(client, admin.username, "adminpass123")
+    restored = await client.get(url, headers=auth_headers(latest["access_token"]))
+    assert restored.json()["intake_id"] is None
