@@ -484,11 +484,7 @@ async def broadcast_admin(
     глотаем — это явное действие админа, ему важно знать результат. Возвращает
     число адресатов.
     """
-    users = (
-        await session.execute(
-            select(User.id, User.settings)
-        )
-    ).tuples().all()
+    users = (await session.execute(select(User.id, User.settings))).tuples().all()
     preview = _preview(body)
     for uid, user_settings in users:
         row = Notification(user_id=uid, kind="admin", title=title, body=body)

@@ -33,7 +33,7 @@ but the path is over. Rules live in one place, `app/services/graduation.py`
 (`is_graduated` / `assert_not_graduated` / `GRADUATED_MESSAGE`):
 
 - **Dynamics disappears** for the graduate: the `/api/dynamics` router sits behind
-  `require_ongoing_participant` → 403, and the profile drops `DynamicsSection`.
+  `require_not_graduated` → 403, and the profile drops `DynamicsSection`.
   The admin keeps the row in `/admin/dynamics` — frozen as of the graduation day
   (`_calc_stats(..., today=graduated_on)`), badged «Прошёл Экспедицию», sorted last
   and excluded from the summary counters. See [DYNAMICS.md](DYNAMICS.md).
