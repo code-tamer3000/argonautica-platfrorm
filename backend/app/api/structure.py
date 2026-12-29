@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, require_participant
+from app.api.deps import get_current_active_user
 from app.core.config import settings
 from app.db.session import after_commit, get_session
 from app.models.task import TaskSubmission
@@ -23,7 +23,11 @@ from app.services.tasks import (
 from app.ws import schemas as ws_schemas
 from app.ws.pubsub import publish_user_event
 
-router = APIRouter(prefix="/api/tasks", tags=["tasks"], dependencies=[Depends(require_participant)])
+router = APIRouter(
+    prefix="/api/tasks",
+    tags=["tasks"],
+    dependencies=[Depends(get_current_active_user)],
+)
 
 
 @router.post("/{task_id}/entries", status_code=201, response_model=SubmissionOut)

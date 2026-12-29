@@ -78,9 +78,6 @@ async def assert_room_access(
     `ensure_torch_room`). Без этой ветки остальные админы получали бы 403 по
     прямому клику на пункт меню.
 
-    Наблюдатель (is_observer) НЕ имеет доступа ни к одной комнате — включая каналы и
-    новостной канал. Его разделы — только материалы (База знаний, Генные замки).
-
     Канал (включая новостной, ARG-104 — больше не singleton/кросс-поточный
     исключение) дополнительно гейтится двойным фильтром поток+тариф (ARG-96,
     docs/ROOMS.md): NULL/пусто — доступен всем, иначе только своему набору/
@@ -96,11 +93,6 @@ async def assert_room_access(
     кроме своего (ARG-114); как ВЛАДЕЛЕЦ его дневник не видит никто, кроме него самого
     и админов (ARG-117) — оба чека независимы друг от друга.
     """
-    if user.is_observer:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "Observer mode: chat is not available for you",
-        )
     membership = await session.get(RoomMember, (room.id, user.id))
     if (
         room.type in {"dm", "group"}
@@ -245,11 +237,7 @@ async def resync_dm_memberships_after_plan_change(session: AsyncSession, user: U
 async def assert_can_write(
     session: AsyncSession, room: Room, user: User, *, reaction: bool = False
 ) -> None:
-    """Наблюдателю запись в любую комнату запрещена. Формально избыточно (он и на
-    чтение комнату не проходит, см. assert_room_access) — оставлено как явный
-    защитный барьер на пишущих путях (отправка/правка/удаление/закреп/typing).
-
-    Выпускник сохраняет запись в личке с навигатором своего потока и в Гроте,
+    """Выпускник сохраняет запись в личке с навигатором своего потока и в Гроте,
     если Грот доступен его потоку. Остальная история доступна для чтения.
 
     Односторонний dm с админом (ARG-110, часть B) — та же 403-граница, не только
@@ -261,11 +249,6 @@ async def assert_can_write(
     отклик на уже видимый. Вызывающая сторона обязана передавать `reaction=True`
     ТОЛЬКО из ручек реакций (`add_reaction`/`remove_reaction`), не из отправки
     сообщений."""
-    if user.is_observer:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "Observer mode: this section is read-only for you",
-        )
     if user.graduated_at is not None and not (reaction and room.is_news):
         torch_available = room.torch_scope and not await is_torch_hidden(session, user)
         if not torch_available:

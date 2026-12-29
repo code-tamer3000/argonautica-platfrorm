@@ -225,7 +225,7 @@ export const adminAssignmentsKey = (id: number) => ['tasks', id, 'assignments'] 
 
 // --- Список / деталь ---
 
-export function useTasks(options?: { enabled?: boolean }) {
+export function useTasks() {
   // «Текущая экспедиция» админа (ARG-168): сервер учитывает intake_id только для админа.
   const { user } = useAuth()
   const current = useUiStore((s) => s.adminCurrentIntakeId)
@@ -234,8 +234,6 @@ export function useTasks(options?: { enabled?: boolean }) {
     queryKey: [...tasksKey, 'list', intakeId] as const,
     queryFn: () =>
       http.get<TaskListOut>(intakeId != null ? `/api/tasks?intake_id=${intakeId}` : '/api/tasks'),
-    // Наблюдателю раздел «Задачи» закрыт (403) — не дёргаем эндпоинт.
-    enabled: options?.enabled ?? true,
   })
 }
 

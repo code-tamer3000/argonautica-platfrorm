@@ -273,7 +273,7 @@ export function ArgonautDetail() {
         )}
       </div>
 
-      {data.role !== 'admin' && !data.is_observer && (
+      {data.role !== 'admin' && data.plan_name !== 'Наблюдатель' && (
         <div className={styles.tasksSection}>
           <h2 className={styles.tasksHeading}>Задачи ({data.tasks_done})</h2>
           {tasksEmpty ? (

@@ -64,7 +64,6 @@ export function AdminUsers() {
   const [editCanCreate, setEditCanCreate] = useState(false)
   const [editCanCabin, setEditCanCabin] = useState(false)
   const [editCanReviewCabin, setEditCanReviewCabin] = useState(false)
-  const [editObserver, setEditObserver] = useState(false)
   const [editNavigator, setEditNavigator] = useState(false)
   const [editDiaryPublic, setEditDiaryPublic] = useState(false)
   const [editRole, setEditRole] = useState<'participant' | 'admin'>('participant')
@@ -120,7 +119,6 @@ export function AdminUsers() {
     setEditCanCreate(user.can_create_groups)
     setEditCanCabin(user.can_access_cabin)
     setEditCanReviewCabin(user.can_view_cabin_entries)
-    setEditObserver(user.is_observer)
     setEditNavigator(user.is_navigator)
     setEditDiaryPublic(user.diary_public)
     setEditRole(user.role as 'participant' | 'admin')
@@ -150,8 +148,6 @@ export function AdminUsers() {
         can_create_groups: editCanCreate,
         can_access_cabin: editCanCabin,
         can_view_cabin_entries: editRole !== 'admin' && editCanReviewCabin,
-        // Наблюдатель и админ взаимоисключаемы — у админа флаг всегда снят.
-        is_observer: editRole === 'admin' ? false : editObserver,
         // Навигатор имеет смысл только у админа — у участника флаг всегда снят.
         is_navigator: editRole === 'admin' ? editNavigator : false,
         // Публичный дневник имеет смысл только у админа — у участника флаг всегда снят.
@@ -182,11 +178,7 @@ export function AdminUsers() {
             <div className={styles.listMeta}>@{user.username}</div>
           </div>
           <Badge tone={user.role === 'admin' ? 'accent' : 'neutral'}>
-            {user.is_observer
-              ? 'наблюдатель'
-              : user.role === 'admin'
-                ? 'admin'
-                : (user.plan_name ?? 'participant')}
+            {user.role === 'admin' ? 'admin' : (user.plan_name ?? 'participant')}
           </Badge>
         </div>
         <div className={styles.listActions}>

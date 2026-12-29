@@ -47,7 +47,7 @@ const KbBookReader = lazy(() =>
   import('../kb/book/KbBookReader').then((m) => ({ default: m.KbBookReader })),
 )
 // Админка: 13 экранов + их статические импорты — заметный вес, который не нужен
-// никому, кроме админа (наблюдатель её вообще не видит). Один lazy-чанк на всё
+// никому, кроме админа. Один lazy-чанк на всё
 // поддерево, а не дробление на 13 маленьких — см. AdminRoutes.tsx.
 const AdminRoutes = lazy(() =>
   import('../admin/AdminRoutes').then((m) => ({ default: m.AdminRoutes })),
@@ -96,15 +96,6 @@ function withCohortGate(makeComponent: (opts: { newsOnly: boolean }) => ReactNod
     if (pending && !isNewsRoom) return <CohortPending startsOn={startsOn!} />
     return makeComponent({ newsOnly: pending && isNewsRoom })
   }
-}
-
-// «/» — Круг Экспедиции для обычного участника; наблюдателя уводит на его
-// домашние материалы (Динамика/Задачи/Круг ему не положены — require_participant
-// на /api/dashboard всё равно ответит 403, но заглядывать в наблюдателя незачем).
-function RootScreen() {
-  const { isObserver } = useAccessContext()
-  if (isObserver) return <Navigate to="/kb" replace />
-  return <DashboardScreen />
 }
 
 // «/news» резолвит новостную комнату и уводит на её реальный адрес — сегмент
@@ -192,7 +183,7 @@ export const routes: RouteEntry[] = [
     icon: IconMoon,
     end: true,
     access: { kind: 'public' },
-    Component: RootScreen,
+    Component: DashboardScreen,
   },
   {
     path: '/argonauts',
@@ -215,7 +206,7 @@ export const routes: RouteEntry[] = [
     path: '/chats',
     label: 'Рубка',
     icon: IconChat,
-    access: { kind: 'observerBlocked' },
+    access: { kind: 'public' },
     badgeKey: 'rubka',
     isNavActive: ({ pathname, newsRoomId }) => {
       const openId = openRoomIdFrom(pathname)
@@ -244,7 +235,7 @@ export const routes: RouteEntry[] = [
     path: '/news',
     label: 'Новости',
     icon: IconNews,
-    access: { kind: 'observerBlocked' },
+    access: { kind: 'public' },
     badgeKey: 'news',
     isNavActive: ({ pathname, newsRoomId }) =>
       newsRoomId != null && openRoomIdFrom(pathname) === newsRoomId,
@@ -265,7 +256,7 @@ export const routes: RouteEntry[] = [
     path: '/tasks',
     label: 'Задачи',
     icon: IconTasks,
-    access: { kind: 'observerBlocked' },
+    access: { kind: 'public' },
     badgeKey: 'tasks',
     Component: TasksList,
     children: [{ path: '/tasks/:taskId', Component: TaskDetail }],
@@ -274,7 +265,7 @@ export const routes: RouteEntry[] = [
     path: '/calendar',
     label: 'Календарь',
     icon: IconCalendar,
-    access: { kind: 'observerBlocked' },
+    access: { kind: 'public' },
     Component: withCohortGate(() => <CalendarView />),
   },
   {

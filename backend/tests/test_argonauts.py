@@ -1,8 +1,8 @@
 """Тесты раздела «Аргонавты»: ростер потока + профиль участника.
 
 Видимость ростера — только по потоку (правило `diary_visible`/ARG-112, не
-ранговый каскад ARG-110): исключён только сам смотрящий; админы идут первым
-блоком, наблюдатели (флаг ЛИБО тариф) — последним, с `is_observer=true`.
+ранговый каскад ARG-110): включён сам смотрящий; админы идут первым
+блоком, держатели тарифа «Наблюдатель» — последним.
 `tasks_done`/`tasks` считаются по common-задачам, уже сданным/принятым
 ХОЗЯИНОМ карточки (`_completed_common_where`) — тариф стороннего смотрящего
 всё ещё фильтрует (задача чужого тарифа не должна течь постороннему), но НЕ
@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.room import Room
 from app.models.user import User
-from app.services.argonauts import EXPEDITION_FEAT_TASK_TITLE, OBSERVER_TARIFF_NAME
+from app.services.argonauts import EXPEDITION_FEAT_TASK_TITLE
+from app.services.visibility import CHEAP_TARIFF_NAME
 
 from .conftest import MakeUser, auth_headers, login
 
@@ -103,16 +104,14 @@ async def test_own_detail_page_resolves(client: AsyncClient, make_user: MakeUser
     assert resp.json()["id"] == viewer.id
 
 
-async def test_roster_admins_first_observers_last(
+async def test_roster_admins_first(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
-    """Три блока: админы — первыми, участники — в середине, наблюдатели — хвостом.
-    Админ без задач (tasks_done=0 у него по построению)."""
+    """Админы идут первыми. У админа нет счётчика выполненных задач."""
     starts_on = date.today() - timedelta(days=201)
     # display_name distinct from make_user's default ("Test User") — иначе
     # viewer/member делят один тай-брейк по имени и порядок между ними не задан.
     viewer = await make_user(intake_starts_on=starts_on, display_name="ZZZ Viewer")
-    observer = await make_user(intake_id=viewer.intake_id, is_observer=True)
     member = await make_user(intake_id=viewer.intake_id)
     admin = await make_user(intake_id=viewer.intake_id, role="admin")
 
@@ -120,30 +119,25 @@ async def test_roster_admins_first_observers_last(
     resp = await client.get("/api/argonauts", headers=viewer_h)
     rows = resp.json()["roster"]
     order = [r["id"] for r in rows]
-    assert order == [admin.id, member.id, viewer.id, observer.id]
-    admin_row, member_row, viewer_row, observer_row = rows
+    assert order == [admin.id, member.id, viewer.id]
+    admin_row, _, viewer_row = rows
     assert admin_row["role"] == "admin"
     assert admin_row["tasks_done"] == 0
-    assert admin_row["is_observer"] is False
-    assert member_row["is_observer"] is False
     assert viewer_row["id"] == viewer.id
-    assert observer_row["is_observer"] is True
 
 
 async def test_roster_observer_tariff_holders_in_observer_block(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
-    """Тариф «Наблюдатель» (OBSERVER_TARIFF_NAME) и флаг is_observer — ДВЕ разные
-    вещи (флаг ставится за пропуски, тариф покупается с начала); держатель тарифа
-    без флага всё равно попадает в хвостовую секцию наблюдателей."""
+    """Тариф «Наблюдатель» образует хвостовую секцию ростера."""
     starts_on = date.today() - timedelta(days=212)
     admin = await make_user(role="admin", intake_starts_on=starts_on)
     admin_h = await _headers(client, admin)
-    observer_plan = await _create_plan(client, admin_h, OBSERVER_TARIFF_NAME)
+    observer_plan = await _create_plan(client, admin_h, CHEAP_TARIFF_NAME)
 
     viewer = await make_user(intake_id=admin.intake_id)
     tariff_observer = await make_user(
-        intake_id=admin.intake_id, plan_id=observer_plan, is_observer=False
+        intake_id=admin.intake_id, plan_id=observer_plan
     )
     no_plan = await make_user(intake_id=admin.intake_id, plan_id=None)
 
@@ -151,21 +145,10 @@ async def test_roster_observer_tariff_holders_in_observer_block(
     resp = await client.get("/api/argonauts", headers=viewer_h)
     rows = resp.json()["roster"]
     by_id = {r["id"]: r for r in rows}
-    assert by_id[tariff_observer.id]["is_observer"] is True
+    assert by_id[tariff_observer.id]["plan_name"] == CHEAP_TARIFF_NAME
     # Без тарифа вообще (plan_id NULL) — это НЕ «Наблюдатель», обычный участник.
-    assert by_id[no_plan.id]["is_observer"] is False
+    assert by_id[no_plan.id]["plan_name"] is None
     assert rows[-1]["id"] == tariff_observer.id
-
-
-async def test_observer_cannot_access_section(client: AsyncClient, make_user: MakeUser) -> None:
-    observer = await make_user(is_observer=True)
-    other = await make_user(intake_id=observer.intake_id)
-    observer_h = await _headers(client, observer)
-
-    assert (await client.get("/api/argonauts", headers=observer_h)).status_code == 403
-    assert (
-        await client.get(f"/api/argonauts/{other.id}", headers=observer_h)
-    ).status_code == 403
 
 
 async def test_detail_of_other_intake_is_404(client: AsyncClient, make_user: MakeUser) -> None:
@@ -598,17 +581,14 @@ async def test_can_message_admin_viewer_unrestricted(
 async def test_cheap_tariff_holder_cannot_access_section(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
-    """CHEAP_TARIFF_NAME ("Наблюдатель") закрывает раздел так же, как
-    is_observer — отдельная проверка `_deny_cheap_tariff`, держатель этого
-    тарифа при этом БЕЗ флага is_observer (иначе это тест на require_participant,
-    не на новую зависимость)."""
+    """Тариф «Наблюдатель» закрывает список и прямой доступ к профилям."""
     starts_on = date.today() - timedelta(days=225)
     admin = await make_user(role="admin", intake_starts_on=starts_on)
     admin_h = await _headers(client, admin)
-    cheap_plan = await _create_plan(client, admin_h, OBSERVER_TARIFF_NAME)
+    cheap_plan = await _create_plan(client, admin_h, CHEAP_TARIFF_NAME)
 
     cheap_user = await make_user(
-        intake_id=admin.intake_id, plan_id=cheap_plan, is_observer=False
+        intake_id=admin.intake_id, plan_id=cheap_plan
     )
     other = await make_user(intake_id=admin.intake_id)
     cheap_h = await _headers(client, cheap_user)
@@ -617,6 +597,10 @@ async def test_cheap_tariff_holder_cannot_access_section(
     assert (
         await client.get(f"/api/argonauts/{other.id}", headers=cheap_h)
     ).status_code == 403
+
+    for url in ("/api/rooms", "/api/tasks", "/api/calendar/events", "/api/notifications"):
+        response = await client.get(url, headers=cheap_h)
+        assert response.status_code == 200, (url, response.text)
 
 
 # --- сданная задача переживает понижение тарифа (владелец и админ) ------------

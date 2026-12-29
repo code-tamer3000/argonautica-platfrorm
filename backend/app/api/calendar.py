@@ -10,17 +10,16 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, require_admin, require_participant
+from app.api.deps import get_current_active_user, require_admin
 from app.db.session import get_session
 from app.models.user import User
 from app.schemas.calendar import CalendarEventCreate, CalendarEventOut, CalendarEventUpdate
 from app.services import calendar
 
-# Календарь — часть активной работы участника; наблюдателю закрыт.
 router = APIRouter(
     prefix="/api/calendar",
     tags=["calendar"],
-    dependencies=[Depends(require_participant)],
+    dependencies=[Depends(get_current_active_user)],
 )
 
 

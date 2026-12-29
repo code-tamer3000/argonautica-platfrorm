@@ -1,7 +1,6 @@
 """Эндпоинты «потока» — `/api/tasks/{task_id}/stream/...`.
 
-Роутер подключается ДО `/api/tasks/{task_id}` (порядок маршрутов, см. api/tasks.py),
-и, как весь раздел «Задачи», закрыт `require_participant` (наблюдателям — 403).
+Роутер подключается ДО `/api/tasks/{task_id}` (порядок маршрутов, см. api/tasks.py).
 
 Авторизация на каждом запросе (анти-IDOR): сначала `assert_task_visible` (юзер вообще
 в этом потоке), затем — для мутаций внутри узла — `assert_node_member`. Ничего из
@@ -21,7 +20,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, require_admin, require_participant
+from app.api.deps import get_current_active_user, require_admin
 from app.db.session import get_session
 from app.models.task import (
     Task,
@@ -53,7 +52,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/api/tasks/{task_id}/stream",
     tags=["stream"],
-    dependencies=[Depends(require_participant)],
+    dependencies=[Depends(get_current_active_user)],
 )
 
 

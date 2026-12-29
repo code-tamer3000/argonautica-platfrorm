@@ -3,8 +3,7 @@
 Четыре слота (по стихии), закреплённые за пользователем навсегда: ввод —
 идемпотентный upsert, не бросок (правится, если человек ошибся). Доступен и
 выпускнику, и участнику с закрытым окном набора («смысл добирают и после
-финиша») — поэтому за `require_participant`, а не `require_ongoing_participant`
-(тот дополнительно блокирует выпускника, здесь это не нужно).
+финиша»).
 """
 from datetime import UTC, datetime
 from typing import Annotated
@@ -13,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, require_participant
+from app.api.deps import get_current_active_user
 from app.db.session import get_session
 from app.models.expedition import ELEMENTS, ExpeditionLock
 from app.models.user import User
@@ -29,7 +28,7 @@ from app.services.expedition import (
 router = APIRouter(
     prefix="/api/expedition",
     tags=["expedition"],
-    dependencies=[Depends(require_participant)],
+    dependencies=[Depends(get_current_active_user)],
 )
 
 

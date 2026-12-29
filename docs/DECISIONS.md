@@ -696,8 +696,7 @@ TTL. Whitelist в Redis (ADR-013) означает, что рестарт Redis 
 
 **Решение.** Проверка на каждом запросе. Цепочка зависимостей
 `get_current_user → get_current_active_user → require_admin`, плюс
-`require_cabin_access`, `require_participant` (наблюдатели),
-`require_ongoing_participant` (выпускники). Доступ к комнате — только через
+`require_cabin_access` и `require_not_graduated` (выпускники). Доступ к комнате — только через
 `load_room` + `assert_room_access`; к медиа — `assert_media_access`; к задачам —
 `assert_task_visible`. Автор/владелец берётся **из токена**, а не из тела запроса.
 Несуществование не раскрывается: черновик КБ и чужой ассет — 404, а не 403.
@@ -766,7 +765,7 @@ docs/AUTH.md «Authorization — threat #1», docs/API_CONVENTIONS.md, CLAUDE.md
 **Статус:** принято
 
 **Контекст.** Ролей две (`participant` / `admin`), но нужны точечные разрешения:
-создавать группы, доступ к Каюте, режим наблюдателя.
+создавать группы, доступ к Каюте.
 
 **Варианты.**
 - Полноценный RBAC: таблицы ролей, прав и связок.
@@ -774,8 +773,7 @@ docs/AUTH.md «Authorization — threat #1», docs/API_CONVENTIONS.md, CLAUDE.md
 - Булев флаг-колонка на пользователе.
 
 **Решение.** Флаги на `users`: `can_create_groups` (default true, админ может отнять),
-`can_access_cabin` (default false, выдаёт админ), `is_observer` (взаимно исключим с
-`role='admin'`), плюс состояния `must_change_password`, `survey_required`,
+`can_access_cabin` (default false, выдаёт админ), плюс состояния `must_change_password`, `survey_required`,
 `graduated_at`. Проверка — серверной зависимостью на роутере/эндпоинте.
 
 **Почему.** «Одного булева достаточно, дешевле и проще» (archive/DECISIONS.md про
@@ -783,10 +781,7 @@ docs/AUTH.md «Authorization — threat #1», docs/API_CONVENTIONS.md, CLAUDE.md
 понадобилось бы экспоненциально много.
 
 **Цена.** Каждое новое право — миграция колонки (при expand/contract — ADR-016 — это
-ещё и дисциплина). Флаги не композируются: их взаимодействие приходится описывать
-вручную (наблюдатель не может быть админом — проверка в `PATCH /api/admin/users/{id}`
-даёт 400; `require_cabin_access` сначала смотрит `is_observer`, и только потом
-`can_access_cabin`).
+ещё и дисциплина).
 
 **Что сломается, если поменять.** Переход на таблицу прав потребует переписать все
 зависимости `api/deps.py` разом; они сейчас — единственная точка, где право
@@ -1357,6 +1352,9 @@ docs/ARGONAUTS.md.
 ---
 
 ## ADR-035. «Аргонавты»: тариф «Наблюдатель» ≠ флаг is_observer; «Подвиг Экспедиции» — individual, не common
+
+> Историческое описание. ARG-195 заменяет описанные правила режима наблюдателя.
+> Текущие правила ростера см. в [ARGONAUTS.md](ARGONAUTS.md).
 
 **Статус:** принято
 

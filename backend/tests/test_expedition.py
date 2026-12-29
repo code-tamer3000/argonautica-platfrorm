@@ -233,15 +233,6 @@ async def test_put_lock_rejects_out_of_range_key_number(
     assert resp.status_code == 422
 
 
-async def test_observer_has_no_expedition_access(
-    client: AsyncClient, make_user: MakeUser
-) -> None:
-    observer = await make_user(is_observer=True)
-    headers = await _headers(client, observer)
-    resp = await client.get("/api/expedition/locks", headers=headers)
-    assert resp.status_code == 403, resp.text
-
-
 async def test_graduated_participant_can_still_enter_lock(
     client: AsyncClient, make_user: MakeUser, session: AsyncSession
 ) -> None:

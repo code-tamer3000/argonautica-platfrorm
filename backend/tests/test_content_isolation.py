@@ -274,9 +274,6 @@ async def test_common_task_total_recipients_matches_visibility(
     await make_user(  # тот же тариф, но другой поток
         plan_id=plan_a, intake_starts_on=date.today() - timedelta(days=1)
     )
-    await make_user(  # наблюдатель — не имеет доступа к «Задачам» вовсе
-        intake_id=recipient.intake_id, plan_id=plan_a, is_observer=True
-    )
 
     created = await client.post(
         "/api/tasks",
@@ -668,7 +665,7 @@ async def test_cheap_tariff_viewer_does_not_see_others_diary(
 ) -> None:
     """ARG-114: держатель тарифа CHEAP_TARIFF_NAME теряет чужие дневники — ни в
     списке, ни прямым GET (несмотря на тот же поток, который иначе достаточен,
-    см. test_personal_diary_visible_within_same_cohort) — независимо от is_observer."""
+    см. test_personal_diary_visible_within_same_cohort)."""
     admin = await make_user(role="admin")
     admin_h = await _headers(client, admin)
     cheap_plan = await _create_plan(client, admin_h, CHEAP_TARIFF_NAME)

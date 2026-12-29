@@ -33,7 +33,6 @@ Login is **`username`** (the Telegram handle; closed platform, no self-signup �
 | must_change_password | BOOLEAN | NOT NULL, default false | one-time password issued → must change on login |
 | can_create_groups | BOOLEAN | NOT NULL, default true | admin can revoke |
 | can_access_cabin | BOOLEAN | NOT NULL, default false | grants Cabin; admin has it implicitly. See [CABIN.md](CABIN.md) |
-| is_observer | BOOLEAN | NOT NULL, default false | observer mode: materials-only, passive access. Mutually exclusive with `role='admin'`. See [AUTH.md](AUTH.md) |
 | is_navigator | BOOLEAN | NOT NULL, default false | only meaningful with `role='admin'`: visible/messageable in «начать чат» for every tariff rank of the intake, bypassing the top-2-tariff write rule. See [AUTH.md](AUTH.md), [ROOMS.md](ROOMS.md) |
 | diary_public | BOOLEAN | NOT NULL, default false | only meaningful with `role='admin'`: shows this admin's personal diary to participants of their own intake (admin diaries hidden from participants by default). See [AUTH.md](AUTH.md), [ROOMS.md](ROOMS.md) |
 | survey_required | BOOLEAN | NOT NULL, default false | exit survey pending → whole platform gated. Cleared on submit. See [SURVEY.md](SURVEY.md) |

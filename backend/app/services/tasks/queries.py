@@ -275,7 +275,7 @@ async def get_task_list(
             task_plans.setdefault(tid, []).append(pid)
 
     # Знаменатель «сдали X из Y» для common — число участников, кому она видна
-    # (поток+тариф ARG-96, без наблюдателей); переиспользуем уже забаченные
+    # (поток+тариф ARG-96); переиспользуем уже забаченные
     # task_plans, чтобы не делать по запросу на задачу.
     participant_counts: dict[int, int] = {
         t.id: await participant_count(session, t, plan_ids=task_plans.get(t.id, []))
@@ -466,7 +466,6 @@ async def get_task_assignments(
     plan_ids = await task_plan_ids(session, task.id)
     filters: list[ColumnElement[bool]] = [
         User.role == "participant",
-        User.is_observer.is_(False),
     ]
     if task.intake_id is not None:
         filters.append(User.intake_id == task.intake_id)

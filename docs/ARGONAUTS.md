@@ -24,37 +24,17 @@ the viewer's roster (a different intake) hits the same "Участник не н
 state the page already has for a direct link — the menu item does not pre-check
 membership.
 
-> **Observers** are *listed* in the roster but cannot *open* it: the whole
-> `/api/argonauts` router is behind `require_participant` → 403 for
-> `users.is_observer`, same as Tasks/Rubka/Calendar.
->
-> **Holders of the cheapest tariff** (`CHEAP_TARIFF_NAME`, currently
-> "Наблюдатель") cannot open the section either — `_deny_cheap_tariff`, a second
-> router-level dependency next to `require_participant`, 403s them the same way.
-> This is a *separate* group from `users.is_observer` (see "Roster composition"
-> below): they are still *listed* as a tile in other participants' rosters
-> (trailing "Наблюдатели" section, alongside flag-observers), they just can't
-> open `/api/argonauts` themselves. Same asymmetry as diary access
-> (`is_cheap_tariff` in [services/visibility.py](../backend/app/services/visibility.py)).
+> The tariff «Наблюдатель» (`CHEAP_TARIFF_NAME`) gets a 403 from the
+> `/api/argonauts` router. Its holders appear in the trailing «Наблюдатели»
+> section of other participants’ rosters.
 
 ## Roster composition
 
 `GET /api/argonauts` returns **every** user with `intake_id == current_user.intake_id`,
 including the caller themself (ARG-119) — the tile is highlighted client-side (see
-above), not filtered out server-side. Observers are included too, as one trailing
-"Наблюдатели" section — and "observer" here is the union of two independent
-groups:
-- `users.is_observer` — the flag, set after 5 missed days (see AUTH.md/oferta);
-- holders of the `OBSERVER_TARIFF_NAME` tariff (`services/argonauts.py`, currently
-  "Наблюдатель") — a **purchased tariff row in `plans`**, unrelated to the flag.
-  A user can hold this tariff from day one with `is_observer == False` the whole
-  time; either condition alone puts them in the observer section. A user with no
-  tariff at all (`plan_id IS NULL`) is a different, unrelated case and stays a
-  regular participant ("Без тарифа").
-
-Both `ArgonautOut` and `ArgonautDetailOut` carry `is_observer` — **not the DB
-column**, but that union, computed in `_roster`; it is what the frontend groups
-and what hides the task count on those tiles/profiles.
+above). The frontend uses `plan_name` to group holders of the tariff
+«Наблюдатель» and hide their task metrics. A participant with `plan_id IS NULL`
+appears in «Без тарифа».
 
 Admins ARE included (their own section, see below) but never carry a task count
 — they have no assignments by construction, and the tile/detail hide the
@@ -82,8 +62,7 @@ wherever the section key changes, reusing `groupPreOrdered` from
 [lib/planGroups.ts](../frontend/src/lib/planGroups.ts) (the same helper
 `NewChatModal`/`NewGroupModal` use for the contact list, though the roster passes
 its own key function, `argonautSectionKey` in `ArgonautsScreen.tsx`, instead of
-the contact list's `contactPlanKey` — observers need their own key, since a
-flag-observer may hold any tariff).
+the contact list’s `contactPlanKey`).
 
 Section labels are whatever the admin named the tariffs for that intake, except
 that the roster renders them as groups: "Админы" for the admin block,
@@ -293,12 +272,8 @@ so their ids resolve normally — see "Roster composition".)
 `/argonauts` (grid, `ArgonautsScreen.tsx`) and `/argonauts/:userId` (profile,
 `ArgonautDetail.tsx`) — second nav item, right after Главная (see
 [FRONTEND.md](FRONTEND.md) `routes.tsx`). Gated by `access: { kind: 'rosterAccess'
-}` (`RequireAccess.tsx`) — closed to both `is_observer` and `is_cheap_tariff`
-(`AccessContext.canRoster`, mirrors the backend's two dependencies above); the nav
-item itself disappears for both groups via the same `isRouteVisible` check
-(`AppShell.tsx`). Falls back to `<ObserverBlocked/>` for observers (they get the
-usual "materials only" placeholder) and a plain redirect to `/` for the cheap
-tariff (no dedicated placeholder exists for that group). Also
+}` (`RequireAccess.tsx`). For a user with `is_cheap_tariff`, the menu item is
+hidden and direct links redirect to `/`. The section also uses
 `withCohortGate` (cohort-pending placeholder if `today < intake.starts_on`).
 
 **Admin «current expedition» (ARG-168).** `GET /api/argonauts` and `GET /api/argonauts/{id}` accept `?intake_id=`. It is honoured for admins only (replaces the intake from the admin's own profile, which is usually NULL → empty roster) and ignored for everyone else, so a participant can't open a foreign roster by id. The frontend sends `adminCurrentIntakeId` and includes it in the query key.

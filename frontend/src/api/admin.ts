@@ -26,7 +26,6 @@ export interface PatchAdminUserBody {
   can_create_groups?: boolean
   can_access_cabin?: boolean
   can_view_cabin_entries?: boolean
-  is_observer?: boolean
   is_navigator?: boolean
   diary_public?: boolean
   role?: 'participant' | 'admin'

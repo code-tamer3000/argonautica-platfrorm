@@ -44,9 +44,7 @@ class AdminUpdateUserRequest(BaseModel):
     can_create_groups: bool | None = None
     can_access_cabin: bool | None = None
     can_view_cabin_entries: bool | None = None
-    is_observer: bool | None = None
-    # Навигатор (ARG-110): смысл только при role='admin' — валидируется в эндпоинте
-    # (по образцу is_observer/role=admin).
+    # Навигатор (ARG-110): смысл только при role='admin' — валидируется в эндпоинте.
     is_navigator: bool | None = None
     # Показать личный дневник этого админа участникам его потока (см. diary_visible) —
     # смысл только при role='admin', тем же образцом валидируется в эндпоинте.
@@ -94,11 +92,9 @@ class UserOut(BaseModel):
     can_create_groups: bool
     can_access_cabin: bool
     can_view_cabin_entries: bool
-    is_observer: bool = False
     is_navigator: bool = False
-    # Держатель самого дешёвого тарифа (`CHEAP_TARIFF_NAME`, ARG-114): независимо
-    # от is_observer, видит только свой личный дневник, не «Все дневники» —
-    # фронт использует флаг, чтобы сразу открыть его, не показывая список.
+    # Для держателя тарифа «Наблюдатель» фронт сразу открывает личный дневник
+    # (ARG-114).
     is_cheap_tariff: bool = False
     # Ждём выпускную анкету — фронт перекрывает платформу её экраном (AuthGuard).
     survey_required: bool = False
@@ -167,7 +163,6 @@ class AdminUserOut(BaseModel):
     can_create_groups: bool
     can_access_cabin: bool
     can_view_cabin_entries: bool
-    is_observer: bool = False
     is_navigator: bool = False
     diary_public: bool = False
     is_active: bool = True

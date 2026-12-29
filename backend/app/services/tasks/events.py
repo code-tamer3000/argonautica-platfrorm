@@ -25,7 +25,6 @@ async def task_recipients(session: AsyncSession, task: Task) -> list[int]:
             select(User.id).where(
                 User.intake_id == task.intake_id,
                 User.role == "participant",
-                User.is_observer.is_(False),
                 or_(~plans.exists(), User.plan_id.in_(plans)),
             )
         )

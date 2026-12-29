@@ -114,7 +114,7 @@ async def _handle(conn: Conn, data: Any) -> None:
         elif mtype == "unsubscribe":
             manager.unsubscribe(conn, room_id)
             await conn.send_json(schemas.unsubscribed_event(room_id))
-        elif room_id in conn.subscribed and not conn.user.is_observer:
+        elif room_id in conn.subscribed:
             if conn.user.graduated_at is not None:
                 async with SessionLocal() as session:
                     try:
