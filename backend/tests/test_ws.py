@@ -10,6 +10,7 @@ WS-клиент создаётся ВНУТРИ каждого теста (httpx
 """
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -354,3 +355,31 @@ async def test_news_message_new_hides_zoom_link_only_for_cheap_tariff(
             cheap_event = await _wait(ws_cheap, _is("message.new"))
             assert "zoom.us" not in cheap_event["message"]["content"]
             assert "content_for_cheap_tariff" not in cheap_event
+
+
+async def test_expedition_switch_excludes_old_room(
+    make_user: MakeUser, make_room: MakeRoom, session: AsyncSession,
+) -> None:
+    admin = await make_user(role="admin", password="initpass123")
+    room = await make_room(created_by=admin.id, type="channel")
+    room.intake_id = admin.intake_id
+    await session.commit()
+    async with _client() as client:
+        token = await _token(client, admin)
+        headers = auth_headers(token)
+        path = "/api/admin/expedition-context"
+        initial = (await client.get(path, headers=headers)).json()
+        old = {**headers, "X-Expedition-Revision": initial["revision"]}
+        other = await make_user(intake_starts_on=date.today() + timedelta(days=14))
+        switched = await client.put(path, headers=old, json={"intake_id": other.intake_id})
+        assert switched.status_code == 200
+        revision = switched.json()["revision"]
+        current = {**headers, "X-Expedition-Revision": revision}
+        room_path = f"/api/rooms/{room.id}"
+        assert (await client.get(room_path, headers=current)).status_code == 404
+        stale = await client.post(room_path + "/messages", headers=old, json={"content": "stale"})
+        assert stale.status_code == 409
+        async with aconnect_ws(_ws_url(token) + "&expedition=" + revision, client) as ws:
+            await ws.send_json({"type": "subscribe", "room_id": room.id})
+            error = await _wait(ws, _is("error"))
+            assert error["room_id"] == room.id

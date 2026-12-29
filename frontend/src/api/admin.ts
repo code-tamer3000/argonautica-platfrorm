@@ -95,7 +95,7 @@ export function useAdminIntakes(enabled = true) {
 export function useCreateIntake() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: { starts_on: string; ends_on: string }) =>
+    mutationFn: (body: { starts_on: string; ends_on: string; name?: string }) =>
       http.post<IntakeOut>('/api/admin/intakes', body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: adminIntakesKey })

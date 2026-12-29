@@ -12,7 +12,7 @@
 //   - порядок: temp-id монотонно убывает по времени постановки, чтобы новые
 //     оптимистичные сообщения оказывались ниже в ленте (лента newest-last).
 //   - очередь строго последовательна на комнату — сохраняем порядок отправки.
-import { http, ApiError } from './apiClient'
+import { http, ApiError, expeditionRevision } from './apiClient'
 import {
   idbDelete,
   idbGet,
@@ -40,6 +40,7 @@ export interface PendingUploadRef {
 }
 
 export interface OutboxItem {
+  expeditionRevision?: string | null
   clientId: string
   roomId: number
   body: SendBody
@@ -272,6 +273,7 @@ export function enqueue(
     void idbSet(STORE_OUTBOX_BLOBS, blobKey(cid, asset.id), blob)
   }
   const item: OutboxItem = {
+    expeditionRevision,
     clientId: cid,
     roomId,
     body,
@@ -333,6 +335,7 @@ export function enqueueMedia(
     if (pu.posterBlob) void idbSet(STORE_OUTBOX_BLOBS, posterKey(cid, tempAssetId), pu.posterBlob)
   }
   const item: OutboxItem = {
+    expeditionRevision,
     clientId: cid,
     roomId,
     body,
@@ -532,6 +535,9 @@ async function drain(): Promise<void> {
         continue
       }
       try {
+        if ((item.expeditionRevision ?? null) !== expeditionRevision) {
+          throw new ApiError(409, 'Экспедиция изменилась')
+        }
         // Офлайн-медиа: сперва заливаем ещё не залитые вложения и наполняем
         // body.attachment_ids — только потом отправляем само сообщение.
         if (item.pendingUploads && item.pendingUploads.length > 0) {

@@ -7,9 +7,12 @@
 // единственный источник — они в attachments лишь для быстрого показа, реальный
 // путь всё равно перезапросит. Токены/секреты в кэш Query не попадают.
 import type { QueryClient } from '@tanstack/react-query'
+import { expeditionRevision } from './apiClient'
 import { idbGet, idbSet, STORE_QUERYCACHE } from './idb'
 
-const CACHE_KEY = 'v1'
+function cacheKey() {
+  return expeditionRevision ? `expedition.${expeditionRevision}` : 'v1'
+}
 // Не поднимаем протухший кэш: если снимку больше суток — игнорируем.
 const MAX_AGE_MS = 24 * 60 * 60 * 1000
 
@@ -59,9 +62,9 @@ function shouldPersist(queryKey: readonly unknown[]): boolean {
 }
 
 // Восстановить кэш из IndexedDB ДО первого рендера (в main.tsx перед render).
-export async function restoreQueryCache(qc: QueryClient): Promise<void> {
-  const snap = await idbGet<Snapshot>(STORE_QUERYCACHE, CACHE_KEY)
-  if (!snap || Date.now() - snap.savedAt > MAX_AGE_MS) return
+export async function restoreQueryCache(qc: QueryClient, active = () => true): Promise<void> {
+  const snap = await idbGet<Snapshot>(STORE_QUERYCACHE, cacheKey())
+  if (!active() || !snap || Date.now() - snap.savedAt > MAX_AGE_MS) return
   for (const { key, state } of snap.queries) {
     if (!Array.isArray(key)) continue
     // Данные считаем сразу устаревшими (dataUpdatedAt=0) — они рисуются мгновенно,
@@ -92,9 +95,11 @@ export function persistQueryCache(qc: QueryClient): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null
 
   const dump = async () => {
+    const key = cacheKey()
     const merged = new Map<string, { key: unknown; state: { data: unknown } }>()
 
-    const prev = await idbGet<Snapshot>(STORE_QUERYCACHE, CACHE_KEY)
+    const prev = await idbGet<Snapshot>(STORE_QUERYCACHE, key)
+    if (key !== cacheKey()) return
     if (prev && Date.now() - prev.savedAt <= MAX_AGE_MS) {
       for (const entry of prev.queries) {
         if (!Array.isArray(entry.key)) continue
@@ -108,7 +113,7 @@ export function persistQueryCache(qc: QueryClient): () => void {
     }
 
     const snap: Snapshot = { savedAt: Date.now(), queries: [...merged.values()] }
-    void idbSet(STORE_QUERYCACHE, CACHE_KEY, snap)
+    void idbSet(STORE_QUERYCACHE, key, snap)
   }
 
   const unsub = qc.getQueryCache().subscribe(() => {

@@ -132,6 +132,9 @@ class User(Base):
         DateTime(timezone=True)
     )
     # Настройки кабинета (тема, предпочтения) — без миграций под новые ключи.
+    # NULL = date-based default, 0 = explicit all, positive = last chosen intake.
+    last_expedition_id: Mapped[int | None] = mapped_column(BigInteger)
+
     settings: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default="{}"
     )

@@ -11,6 +11,7 @@ from sqlalchemy import (
     Text,
     func,
 )
+from sqlalchemy.dialects.postgresql import INT8MULTIRANGE, Range
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -143,3 +144,15 @@ class RoomMember(Base):
     is_muted: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="false"
     )
+
+
+class RoomReadRanges(Base):
+    """IDs actually seen in the viewport, including replies, kept as disjoint ranges."""
+
+    __tablename__ = "room_read_ranges"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"),
+                                         primary_key=True)
+    room_id: Mapped[int] = mapped_column(ForeignKey("rooms.id", ondelete="CASCADE"),
+                                         primary_key=True)
+    seen: Mapped[list[Range[int]]] = mapped_column(INT8MULTIRANGE)

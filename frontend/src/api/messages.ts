@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-query'
 import { http } from '../lib/apiClient'
 import { beginRoomOpen, noteRoomHistoryLoaded } from '../lib/metrics'
-import type { JournalAnchorOut, JournalSection, MessageOut, ReadStateOut, RefKind } from '../lib/types'
+import type { JournalAnchorOut, JournalSection, MessageOut, RefKind } from '../lib/types'
 import { roomsKey } from './rooms'
 import { appendMessage } from './cache'
 
@@ -147,15 +147,32 @@ export function fetchJournalAnchor(roomId: number, dateStr: string) {
   return http.get<JournalAnchorOut>(`/api/rooms/${roomId}/journal-anchor?date=${dateStr}`)
 }
 
-export function useMarkRead(roomId: number) {
+export interface UnreadMessage {
+  id: number
+  thread_root_id: number | null
+}
+
+export const unreadKey = (roomId: number) => ['unread-messages', roomId] as const
+
+export function useUnreadMessages(roomId: number) {
+  return useQuery({
+    queryKey: unreadKey(roomId),
+    queryFn: () => http.get<UnreadMessage[]>(`/api/rooms/${roomId}/unread`),
+  })
+}
+
+export function useReadVisible(roomId: number) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (lastReadId: number) =>
-      http.post<ReadStateOut>(`/api/rooms/${roomId}/read`, { last_read_message_id: lastReadId }),
-    onSuccess: (state) => {
-      qc.setQueryData<import('../lib/types').RoomOut[]>(roomsKey, (old) =>
-        old?.map((r) => (r.id === roomId ? { ...r, unread_count: state.unread_count } : r)),
-      )
+    mutationFn: (ids: number[]) =>
+      http.post<null>(`/api/rooms/${roomId}/read-visible`, { ids }),
+    retry: 2,
+    onSuccess: async (_, ids) => {
+      await qc.cancelQueries({ queryKey: unreadKey(roomId) })
+      const seen = new Set(ids)
+      qc.setQueryData<UnreadMessage[]>(unreadKey(roomId), old => old?.filter(m => !seen.has(m.id)))
+      void qc.invalidateQueries({ queryKey: unreadKey(roomId) })
+      void qc.invalidateQueries({ queryKey: roomsKey })
     },
   })
 }

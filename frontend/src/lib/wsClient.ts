@@ -1,5 +1,6 @@
 // Реконнектящийся WebSocket-клиент (обязателен: blue-green рвёт сокеты).
 // Слой доставки: переподписка комнат после реконнекта, heartbeat-ping, листенеры событий.
+import { expeditionRevision } from './apiClient'
 import { getAccessToken } from './tokens'
 import type { WsEvent } from './types'
 
@@ -166,7 +167,9 @@ class WsClient {
       return
     }
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`)
+    const params = new URLSearchParams({ token })
+    if (expeditionRevision) params.set('expedition', expeditionRevision)
+    const ws = new WebSocket(`${proto}://${location.host}/ws?${params}`)
     this.ws = ws
 
     ws.onopen = () => {

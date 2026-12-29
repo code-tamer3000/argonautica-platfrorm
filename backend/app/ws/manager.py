@@ -9,6 +9,8 @@ from typing import Any
 
 from fastapi import WebSocket
 
+from app.db.session import SessionLocal
+from app.models.intake import ExpeditionSession
 from app.models.user import User
 
 
@@ -28,6 +30,14 @@ class Conn:
     async def send_json(self, payload: dict[str, Any]) -> bool:
         """Отправить событие. False, если сокет умер (вызывающий снимет соединение)."""
         try:
+            sid = getattr(self.websocket.state, "expedition_sid", None)
+            if sid:
+                async with SessionLocal() as session:
+                    context = await session.get(ExpeditionSession, sid)
+                    revision = context.revision if context else None
+                    if revision != self.websocket.state.expedition_revision:
+                        await self.websocket.close(code=1008)
+                        return False
             await self.websocket.send_json(payload)
             return True
         except Exception:

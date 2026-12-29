@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.room import Room, RoomMember, RoomPlan
 from app.models.task import TaskStreamNode
 from app.models.user import User
+from app.services.expedition_scope import room_in_expedition, selected_intake
 from app.services.graduation import assert_not_graduated
 from app.services.visibility import (
     can_message_admin,
@@ -33,7 +34,11 @@ TORCH_ROOM_NAME = "Грот аргонавтов"
 
 async def load_room(session: AsyncSession, room_id: int) -> Room:
     """Комната существует, иначе 404."""
-    room = await session.get(Room, room_id)
+    stmt = select(Room).where(Room.id == room_id)
+    intake = selected_intake(session)
+    if intake is not None:
+        stmt = stmt.where(room_in_expedition(intake, session.info["expedition_viewer"]))
+    room = await session.scalar(stmt)
     if room is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Room not found")
     return room

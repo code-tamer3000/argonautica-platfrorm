@@ -13,6 +13,7 @@ from app.models.user import User
 from app.schemas.message import EditMessageRequest, MessageOut, SendMessageRequest, ThreadOut
 from app.services import messages as message_service
 from app.services.message_output import build_viewer_messages, load_message_output
+from app.services.message_reads import unread_messages
 from app.services.redaction import redact_zoom_links
 from app.services.rooms import assert_room_access, load_room
 from app.services.visibility import is_cheap_tariff
@@ -21,23 +22,13 @@ message_router = APIRouter(prefix="/api/rooms")
 
 
 async def _unread_replies_map(
-    session: AsyncSession, root_ids: list[int], last_read: int
+    session: AsyncSession, root_ids: list[int], user_id: int
 ) -> dict[int, int]:
-    """root_id -> число непрочитанных ответов (id > last_read), одним запросом.
-
-    Читает только ответы новее курсора: для роста непрочитанных нужен count, для
-    уже прочитанных треды в выборку не попадают. Удалённые не считаем. last_read=0
-    (канал без строки членства / ни разу не читал) — считаются все ответы.
-    """
     if not root_ids:
         return {}
+    unread = unread_messages(user_id).where(Message.thread_root_id.in_(root_ids))
     rows = await session.execute(
-        select(Message.thread_root_id, func.count())
-        .where(
-            Message.thread_root_id.in_(root_ids),
-            Message.id > last_read,
-            Message.deleted_at.is_(None),
-        )
+        unread.with_only_columns(Message.thread_root_id, func.count())
         .group_by(Message.thread_root_id)
     )
     return {
@@ -110,8 +101,7 @@ async def list_messages(
 ) -> list[MessageOut]:
     """Лента комнаты: верхний уровень, без удалённых. Курсор по id (before/after)."""
     room = await load_room(session, room_id)
-    membership = await assert_room_access(session, room, current_user)
-    last_read = (membership.last_read_message_id or 0) if membership else 0
+    await assert_room_access(session, room, current_user)
 
     stmt = (
         select(Message)
@@ -132,7 +122,7 @@ async def list_messages(
     data = await load_message_output(session, messages, room, current_user)
     # Непрочитанные ответы в тредах — только для корней с ответами (иначе лишний скан).
     roots_with_replies = [m.id for m in messages if m.reply_count > 0]
-    unread = await _unread_replies_map(session, roots_with_replies, last_read)
+    unread = await _unread_replies_map(session, roots_with_replies, current_user.id)
     # Zoom-ссылки на эфиры (ARG-115): для дешёвого тарифа в новостном канале
     # скрываем текстом-плейсхолдером — только чтение ленты, треды/пины/репост вне
     # границ задачи (см. docs/ROOMS.md). Цитата поста-анонса — тот же обход, если

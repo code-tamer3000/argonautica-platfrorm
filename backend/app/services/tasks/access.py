@@ -10,6 +10,7 @@ from app.models.survey import SurveyResponse
 from app.models.task import Task, TaskAssignment, TaskPair, TaskPairMember, TaskPlan
 from app.models.user import User
 from app.services import stream as stream_service
+from app.services.expedition_scope import selected_intake, task_in_expedition
 from app.services.graduation import GRADUATED_MESSAGE, is_graduated
 from app.services.visibility import intake_visible, plan_visibility_clause, plan_visible
 
@@ -82,7 +83,11 @@ def _visible_common_where(user: User) -> tuple[ColumnElement[bool], ...]:
 
 async def load_task(session: AsyncSession, task_id: int) -> Task:
     """Задача существует и не удалена, иначе 404."""
-    task = await session.get(Task, task_id)
+    stmt = select(Task).where(Task.id == task_id)
+    intake = selected_intake(session)
+    if intake is not None:
+        stmt = stmt.where(task_in_expedition(intake))
+    task = await session.scalar(stmt)
     if task is None or task.deleted_at is not None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Task not found")
     return task

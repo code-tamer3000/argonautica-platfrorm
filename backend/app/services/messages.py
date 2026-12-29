@@ -306,6 +306,9 @@ async def forward_message(
         if await session.get(Intake, resolved_intake_id) is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Intake not found")
 
+        selected = session.info.get("expedition_intake_id")
+        if selected is not None and resolved_intake_id != selected:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Выберите экспедицию адресата")
         news = await ensure_news_channel(session, resolved_intake_id)
         if news is None:
             raise HTTPException(

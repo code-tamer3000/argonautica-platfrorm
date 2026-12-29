@@ -406,6 +406,14 @@
   border-top: 1px solid var(--divider);
 }
 
+.notificationLink {
+  text-decoration: none;
+}
+
+.notificationLink:is(:hover, :focus-visible) .itemTitle {
+  text-decoration: underline;
+}
+
 .item:first-child {
   border-top: 0;
   padding-top: 0;

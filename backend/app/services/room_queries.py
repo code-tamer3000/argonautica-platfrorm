@@ -11,7 +11,9 @@ from app.models.plan import Plan
 from app.models.room import Room, RoomMember, RoomPlan
 from app.models.task import TaskStreamNode
 from app.models.user import User
+from app.services.expedition_scope import room_in_expedition, selected_intake
 from app.services.media import presign_asset_urls
+from app.services.message_reads import unread_messages
 from app.services.room_output import RoomReadData
 from app.services.rooms import assert_room_access, dm_write_allowed, load_room
 from app.services.visibility import (
@@ -182,9 +184,14 @@ async def _select_visible_rooms(session: AsyncSession, current_user: User) -> li
             Room.intake_id.is_(None),
             Room.intake_id == current_user.intake_id,
         )
+    intake = selected_intake(session)
+    expedition_clause = (
+        room_in_expedition(intake, current_user.id) if intake is not None else true()
+    )
     result = await session.execute(
         select(Room)
         .outerjoin(last_message_sq, last_message_sq.c.room_id == Room.id)
+        .where(expedition_clause)
         .where(
             or_(
                 channel_clause,
@@ -203,23 +210,9 @@ async def _select_visible_rooms(session: AsyncSession, current_user: User) -> li
 async def _load_unread_counts(
     session: AsyncSession, room_ids: list[int], current_user: User
 ) -> dict[int, int]:
-    # Непрочитанные по всем комнатам одним запросом (без N+1). LEFT JOIN на членство
-    # текущего юзера: для каналов без строки last_read = NULL → считается от 0.
+    unread = unread_messages(current_user.id).where(Message.room_id.in_(room_ids))
     unread_rows = await session.execute(
-        select(Message.room_id, func.count())
-        .select_from(Message)
-        .outerjoin(
-            RoomMember,
-            (RoomMember.room_id == Message.room_id)
-            & (RoomMember.user_id == current_user.id),
-        )
-        .where(
-            Message.room_id.in_(room_ids),
-            Message.deleted_at.is_(None),
-            Message.sender_id != current_user.id,
-            Message.id > func.coalesce(RoomMember.last_read_message_id, 0),
-        )
-        .group_by(Message.room_id)
+        unread.with_only_columns(Message.room_id, func.count()).group_by(Message.room_id)
     )
     return {room_id: count for room_id, count in unread_rows.all()}
 
@@ -357,7 +350,7 @@ async def load_room_detail(
 ) -> tuple[Room, RoomReadData]:
     """Деталь проверяет доступ напрямую, включая оверсайт комнат подгрупп."""
     room = await load_room(session, room_id)
-    membership = await assert_room_access(session, room, current_user)
+    await assert_room_access(session, room, current_user)
 
     plan_ids = await load_room_plan_ids(session, room.id) if room.type == "channel" else []
     owner_plans = await _load_owner_plans(session, [room])
@@ -366,18 +359,7 @@ async def load_room_detail(
         avatars = await presign_room_avatars(session, [room])
         avatar_url = avatars.get(room.id)
 
-    last_read = (membership.last_read_message_id or 0) if membership else 0
-    unread_result = await session.execute(
-        select(func.count())
-        .select_from(Message)
-        .where(
-            Message.room_id == room.id,
-            Message.deleted_at.is_(None),
-            Message.sender_id != current_user.id,
-            Message.id > last_read,
-        )
-    )
-    unread_count = unread_result.scalar_one()
+    unread_count = (await _load_unread_counts(session, [room.id], current_user)).get(room.id, 0)
 
     # Сохраняем строгую выборку одного peer и проверку записи через dm_write_allowed.
     peer_id = None

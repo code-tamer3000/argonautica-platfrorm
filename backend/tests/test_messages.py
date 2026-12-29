@@ -1614,3 +1614,32 @@ async def test_different_client_id_sends_separate_messages(
     first = await _send(client, headers, room.id, content="one", client_id="a")
     second = await _send(client, headers, room.id, content="two", client_id="b")
     assert first["id"] != second["id"]
+
+
+async def test_viewport_reads_preserve_gaps_and_other_threads(
+    client: AsyncClient, make_user: MakeUser, make_room: MakeRoom, add_membership: AddMembership,
+) -> None:
+    owner = await make_user()
+    reader = await make_user()
+    room = await make_room(created_by=owner.id)
+    await add_membership(room.id, owner.id, "owner")
+    await add_membership(room.id, reader.id)
+    oh, rh = await _headers(client, owner), await _headers(client, reader)
+    base = f"/api/rooms/{room.id}"
+    root = await _send(client, oh, room.id, content="old thread")
+    other = await _send(client, oh, room.id, content="another thread")
+    first = await _send(client, oh, room.id, content="first", reply_to_message_id=root["id"])
+    second = await _send(client, oh, room.id, content="second", reply_to_message_id=other["id"])
+    tail = await _send(client, oh, room.id, content="bottom")
+    await _send(client, rh, room.id, content="own", reply_to_message_id=root["id"])
+
+    seen = {"ids": [tail["id"], first["id"]]}
+    assert (await client.post(f"{base}/read-visible", headers=rh, json=seen)).status_code == 204
+    fresh = await _send(client, oh, room.id, content="fresh", reply_to_message_id=root["id"])
+    assert (await client.post(f"{base}/read-visible", headers=rh, json=seen)).status_code == 204
+    unread = (await client.get(f"{base}/unread", headers=rh)).json()
+    assert [m["id"] for m in unread] == [root["id"], fresh["id"], other["id"], second["id"]]
+    feed = (await client.get(f"{base}/messages", headers=rh)).json()
+    badges = {m["id"]: m["unread_reply_count"] for m in feed}
+    assert badges[root["id"]] == badges[other["id"]] == 1
+    assert (await client.get(base, headers=rh)).json()["unread_count"] == len(unread)
