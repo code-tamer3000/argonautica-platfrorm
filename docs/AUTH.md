@@ -86,7 +86,24 @@ changed capability set requires reloading the context. Reloading clears an
 inaccessible selection and rotates the revision.
 
 The legacy selector continues to read and write `public.expedition_sessions`.
-The HTTP endpoints and client adopt the new context in subsequent changes.
+The participation API uses the signed token's account ID and sid. On initial
+read it can reuse an accessible legacy selection. The two selectors keep
+separate session rows and revisions and share the account preference for
+future sessions.
+
+`GET /api/auth/participations` returns `available_participations` (stream ID,
+name and dates, newest first) and `participation` (the current `revision` and
+`capabilities`). The list contains active memberships, or all streams for a
+platform administrator. With no selection, `capabilities.expedition_id` is
+null and the capability flags are false. `GET /api/auth/me` adds the same fields
+alongside its existing profile fields. A legacy token without a sid can still
+read its profile and receives an empty list and null participation.
+
+`PUT /api/auth/participation` accepts `{"expedition_id": 123}` and takes the
+current revision in `X-Expedition-Revision`. It returns the updated
+`participation` object. An unavailable stream returns 403. On 409, reload
+`GET /api/auth/participations` to obtain the current selection and revision.
+Both participation endpoints require an active account and a token with sid.
 
 ## JWT flow
 

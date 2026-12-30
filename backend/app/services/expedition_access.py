@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from sqlalchemy import and_, select
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.intake import Intake
@@ -33,6 +33,27 @@ class ExpeditionCapabilities:
         return self.can_administer or self.has_cabin_review_grant
 
 
+def _active_membership(user_id: int) -> ColumnElement[bool]:
+    return and_(
+        Membership.expedition_id == Intake.id,
+        Membership.user_id == user_id,
+        Membership.is_active.is_(True),
+    )
+
+
+def _platform_admin(user_id: int) -> ColumnElement[bool]:
+    return select(PlatformAdmin.user_id).where(PlatformAdmin.user_id == user_id).exists()
+
+
+async def list_accessible_expeditions(session: AsyncSession, *, user_id: int) -> list[Intake]:
+    membership = select(Membership.id).where(_active_membership(user_id)).exists()
+    return list(await session.scalars(
+        select(Intake)
+        .where(or_(membership, _platform_admin(user_id)))
+        .order_by(Intake.starts_on.desc())
+    ))
+
+
 async def get_expedition_capabilities(
     session: AsyncSession, *, user_id: int, expedition_id: int | None
 ) -> ExpeditionCapabilities:
@@ -40,7 +61,6 @@ async def get_expedition_capabilities(
     if expedition_id is None:
         return ExpeditionCapabilities(expedition_id)
 
-    platform_admin = select(PlatformAdmin.user_id).where(PlatformAdmin.user_id == user_id).exists()
     result = await session.execute(
         select(
             Membership.id,
@@ -48,17 +68,10 @@ async def get_expedition_capabilities(
             Participant.membership_id,
             ExpeditionAdmin.is_navigator,
             Membership.can_view_cabin_entries,
-            platform_admin,
+            _platform_admin(user_id),
         )
         .select_from(Intake)
-        .outerjoin(
-            Membership,
-            and_(
-                Membership.expedition_id == Intake.id,
-                Membership.user_id == user_id,
-                Membership.is_active.is_(True),
-            ),
-        )
+        .outerjoin(Membership, _active_membership(user_id))
         .outerjoin(ExpeditionAdmin, ExpeditionAdmin.membership_id == Membership.id)
         .outerjoin(Participant, Participant.membership_id == Membership.id)
         .where(Intake.id == expedition_id)

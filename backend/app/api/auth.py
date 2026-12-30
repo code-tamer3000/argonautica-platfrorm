@@ -3,11 +3,16 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, get_current_user
+from app.api.deps import (
+    get_authenticated_user,
+    get_current_active_user,
+    get_current_user,
+    require_active_account,
+)
 from app.core.config import settings
 from app.core.security import (
     REFRESH_TOKEN_TYPE,
@@ -21,17 +26,24 @@ from app.models.intake import Intake
 from app.models.media import MediaAsset
 from app.models.user import User
 from app.schemas.auth import (
+    AvailableParticipationOut,
     ChangePasswordRequest,
     LoginRequest,
     LogoutRequest,
+    MeOut,
+    ParticipationContextOut,
+    ParticipationSelection,
+    ParticipationsOut,
     RecoveryLinkOut,
     RefreshRequest,
     TokenPair,
 )
 from app.schemas.user import ProfileUpdateRequest, UserOut
 from app.services.auth import issue_token_pair, refresh_is_valid, revoke_refresh
+from app.services.expedition_access import list_accessible_expeditions
 from app.services.limbo import resolve_limbo
 from app.services.media import presign_asset_urls
+from app.services.participation_session import get_participation_context, switch_participation
 from app.services.ratelimit import client_ip, enforce_rate_limit
 from app.services.visibility import is_cheap_tariff
 
@@ -133,9 +145,62 @@ async def change_password(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-async def _me_out(session: AsyncSession, user: User) -> UserOut:
+def _participation_sid(request: Request) -> str:
+    sid = request.state.expedition_sid
+    if not isinstance(sid, str) or not sid:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "A session ID is required.")
+    return sid
+
+
+async def _participations(session: AsyncSession, user: User, sid: str) -> ParticipationsOut:
+    context = await get_participation_context(session, user=user, sid=sid)
+    available = await list_accessible_expeditions(session, user_id=user.id)
+    return ParticipationsOut(
+        available_participations=[
+            AvailableParticipationOut.model_validate(row) for row in available
+        ],
+        participation=ParticipationContextOut.model_validate(context),
+    )
+
+
+@router.get("/participations")
+async def read_participations(
+    request: Request,
+    user: Annotated[User, Depends(get_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ParticipationsOut:
+    require_active_account(user)
+    return await _participations(session, user, _participation_sid(request))
+
+
+@router.put(
+    "/participation",
+    responses={
+        403: {"description": "Participation unavailable"},
+        409: {"description": "Reload participation context"},
+    },
+)
+async def change_participation(
+    body: ParticipationSelection,
+    request: Request,
+    user: Annotated[User, Depends(get_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    revision: Annotated[str | None, Header(alias="X-Expedition-Revision")] = None,
+) -> ParticipationContextOut:
+    require_active_account(user)
+    context = await switch_participation(
+        session,
+        user=user,
+        sid=_participation_sid(request),
+        expected_revision=revision,
+        expedition_id=body.expedition_id,
+    )
+    return ParticipationContextOut.model_validate(context)
+
+
+async def _me_out(session: AsyncSession, user: User) -> MeOut:
     """Свой профиль: avatar_url — подписанный media-URL (если задан), иначе legacy."""
-    out = UserOut.model_validate(user)
+    out = MeOut.model_validate(user)
     out.is_cheap_tariff = await is_cheap_tariff(session, user)
     if user.avatar_media_id is not None:
         urls = await presign_asset_urls(session, {user.avatar_media_id})
@@ -169,19 +234,26 @@ async def _me_out(session: AsyncSession, user: User) -> UserOut:
     return out
 
 
-@router.get("/me", response_model=UserOut)
+@router.get("/me")
 async def me(
+    request: Request,
     # Намеренно get_current_user (не active): свой профиль читаем всегда, в т.ч.
     # при must_change_password — иначе фронт не сможет показать экран смены пароля.
     user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> UserOut:
+) -> MeOut:
+    sid = request.state.expedition_sid
+    participations = await _participations(session, user, sid) if sid else None
     # /me не идёт через get_current_active_user, значит сам resolve_limbo не
     # вызывается — а фронт гейтит LimboPopup именно по `limbo_deadline_at` из /me,
     # так что без этого Междумирье, выполненное/истёкшее с прошлого запроса,
     # висело бы в ответе до любого другого вызова (docs/LIMBO.md «Resolving it»).
     await resolve_limbo(session, user)
-    return await _me_out(session, user)
+    out = await _me_out(session, user)
+    if participations is not None:
+        out.available_participations = participations.available_participations
+        out.participation = participations.participation
+    return out
 
 
 @router.patch("/me", response_model=UserOut)
