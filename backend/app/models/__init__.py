@@ -22,6 +22,7 @@ from app.models.membership import ExpeditionAdmin, Membership, Participant
 from app.models.message import Message, MessageAttachment, MessageRef, PinnedMessage
 from app.models.notification import Notification
 from app.models.plan import Plan
+from app.models.platform_admin import PlatformAdmin
 from app.models.playlist import Playlist, PlaylistTrack
 from app.models.push import PushSubscription
 from app.models.room import Room, RoomMember, RoomPlan
@@ -41,6 +42,7 @@ from app.models.user import User
 
 __all__ = [
     "User",
+    "PlatformAdmin",
     "Room",
     "RoomMember",
     "RoomPlan",
