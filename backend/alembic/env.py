@@ -5,6 +5,7 @@ URL и метаданные берём из приложения: `settings.data
 """
 import asyncio
 from logging.config import fileConfig
+from typing import Any
 
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
@@ -23,12 +24,28 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+model_schemas = {table.schema for table in target_metadata.tables.values()}
+version_table_schema = "public"
+
+
+def include_name(
+    name: str | None,
+    type_: str,
+    parent_names: dict[str, Any],
+) -> bool:
+    # Alembic represents the connection's default schema as None.
+    if type_ == "schema":
+        return name is None or name in model_schemas
+    if type_ == "table":
+        return parent_names["schema_qualified_table_name"] in target_metadata.tables
+    return True
 
 
 def run_migrations_offline() -> None:
     context.configure(
         url=settings.database_url,
         target_metadata=target_metadata,
+        version_table_schema=version_table_schema,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
@@ -40,7 +57,10 @@ def run_migrations_offline() -> None:
 def do_run_migrations(connection: Connection) -> None:
     context.configure(
         connection=connection,
+        include_schemas=True,
+        include_name=include_name,
         target_metadata=target_metadata,
+        version_table_schema=version_table_schema,
         compare_type=True,        # ловить смену типа колонки
         compare_server_default=True,
     )
