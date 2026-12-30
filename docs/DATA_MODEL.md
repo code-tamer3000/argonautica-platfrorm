@@ -839,7 +839,7 @@ both IDs, and the reviewed map. It marks new memberships active for current
 participants or when explicitly approved. Historical profiles remain available
 as records for later migration. Legacy admin role alone does not create a
 profile. The transaction inserts missing memberships and profiles, preserves
-existing rows and IDs on reruns, and leaves global admin assignments to ARG-237.
+existing IDs on reruns, and leaves global admin assignments to ARG-237.
 
 ### Global administrators (ARG-237)
 
@@ -852,3 +852,13 @@ To populate assignments on an approved migration copy, run
 with the confirmed account IDs for that database. The backfill adds missing
 assignments in one transaction. Existing application guards continue to use
 the legacy authorization sources until the corresponding access changes.
+
+### Scoped navigator and Cabin review grants (ARG-261)
+
+`expeditions.admins.is_navigator` and
+`expeditions.memberships.can_view_cabin_entries` default to false. The
+membership backfill accepts `is_navigator: true` on approved admin entries and
+`can_view_cabin_entries: true` on approved participant entries. This adds only
+the explicitly listed grants, including for previously populated profiles.
+Run the backfill with the approved map during migration preparation. Live grant
+changes after activation go through domain workflows.

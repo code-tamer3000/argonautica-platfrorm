@@ -49,6 +49,26 @@
     specifically on the cheapest tariff **from a paid one** additionally starts
     Междумирье — a 5-day grace period, see [LIMBO.md](LIMBO.md).
 
+## Expedition capabilities (ARG-261)
+
+`app.services.expedition_access.get_expedition_capabilities` reads current
+assignments for an authenticated account and an existing expedition.
+Callers pass the expedition resolved from the target object, or validate the
+requested expedition when the operation has no existing object. An absent
+or unknown expedition returns no capabilities.
+
+- Global administrators can administer every existing expedition. A global
+  assignment does not imply a participant profile or navigator assignment.
+- An active membership grants access to its expedition. An admin profile
+  under that membership grants administration in the same expedition.
+  Navigator status lives on that admin profile.
+- Delegated Cabin review requires a current participant profile and a
+  review grant on its membership. It grants read-only review in that scope.
+  Domain callers still constrain queries to objects in the same expedition.
+
+The resolver reads the assignments from PostgreSQL on each call. Existing
+HTTP, session and WebSocket entry points adopt it in their respective tasks.
+
 ## JWT flow
 
 - **Access token** — short-lived, stateless, sent as `Authorization: Bearer <token>`.

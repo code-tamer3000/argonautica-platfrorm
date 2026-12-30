@@ -22,6 +22,7 @@ class Membership(Base):
         BigInteger, ForeignKey("intakes.id", ondelete="CASCADE")
     )
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    can_view_cabin_entries: Mapped[bool] = mapped_column(Boolean, server_default=false())
 
 
 class ExpeditionAdmin(Base):
@@ -34,6 +35,8 @@ class ExpeditionAdmin(Base):
         primary_key=True,
         autoincrement=False,
     )
+
+    is_navigator: Mapped[bool] = mapped_column(Boolean, server_default=false())
 
 
 class Participant(Base):
