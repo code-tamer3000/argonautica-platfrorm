@@ -21,6 +21,7 @@ from app.models.media import MediaAsset
 from app.models.membership import ExpeditionAdmin, Membership, Participant
 from app.models.message import Message, MessageAttachment, MessageRef, PinnedMessage
 from app.models.notification import Notification
+from app.models.participation_session import ParticipationSession
 from app.models.plan import Plan
 from app.models.platform_admin import PlatformAdmin
 from app.models.playlist import Playlist, PlaylistTrack
@@ -43,6 +44,7 @@ from app.models.user import User
 __all__ = [
     "User",
     "PlatformAdmin",
+    "ParticipationSession",
     "Room",
     "RoomMember",
     "RoomPlan",
