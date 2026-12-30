@@ -96,10 +96,6 @@ class RoomOut(BaseModel):
     pin_order: int | None = None
     created_by: int = 0
     peer_id: int | None = None  # заполняется только для type='dm'
-    # Комната подгруппы потока: узел сетки и его задача. Клиент вешает на такую
-    # комнату виджет голосования за общую фразу. None у обычных комнат.
-    stream_node_id: int | None = None
-    stream_task_id: int | None = None
     # Поток комнаты: channel — изоляция по потоку/тарифу (ARG-96); обычные dm/group
     # — классификация комнаты для списка и проверки доступа (ARG-193).
     intake_id: int | None = None

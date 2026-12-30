@@ -19,15 +19,11 @@ from app.models.task import (
     TaskPair,
     TaskPairMember,
     TaskPlan,
-    TaskStream,
-    TaskStreamNode,
-    TaskStreamNodeMember,
     TaskSubmission,
 )
 from app.models.user import User
 from app.schemas.structure import StructureQuestion
 from app.schemas.task import CrossTaskCreate, CrossTaskUpdate, TaskCreate, TaskUpdate
-from app.services import stream as stream_service
 from app.services.media import load_attachable_playlist
 from app.services.tasks import (
     assert_pair_member,
@@ -58,7 +54,6 @@ _PATCHABLE_FIELDS = {
 class _TaskParticipants:
     assignees: list[int] = field(default_factory=list)
     pairs: list[list[int]] = field(default_factory=list)
-    stream_ids: list[int] = field(default_factory=list)
 
 
 def validate_structure(
@@ -130,12 +125,6 @@ async def _validate_new_task(
             raise HTTPException(422, "A user may appear in only one pair")
         await assert_assignees_exist(session, member_ids)
         return _TaskParticipants(pairs=pairs)
-    if body.type == "stream":
-        stream_ids = list(dict.fromkeys(body.participant_ids))
-        if len(stream_ids) < stream_service.MIN_PARTICIPANTS:
-            raise HTTPException(422, "Stream task requires at least two participants")
-        await assert_assignees_exist(session, stream_ids)
-        return _TaskParticipants(stream_ids=stream_ids)
     return _TaskParticipants()
 
 
@@ -159,44 +148,6 @@ async def _setup_participants(
                 TaskPairMember(pair_id=pair.id, task_id=task.id, user_id=uid)
             )
             session.add(TaskAssignment(task_id=task.id, user_id=uid))
-
-    if participants.stream_ids:
-        await _setup_stream(session, task, participants.stream_ids)
-
-
-async def _setup_stream(session: AsyncSession, task: Task, stream_user_ids: list[int]) -> None:
-    # Поток: сетку строит сервер (build_bracket), членство денормализуем на все
-    # раунды, каждому участнику — назначение родительской задачи (бейдж/прогресс).
-    specs = stream_service.build_bracket(stream_user_ids)
-    depth = max(spec.round for spec in specs)
-    node_ids: list[int] = []
-    for spec in specs:
-        node = TaskStreamNode(
-            task_id=task.id,
-            round=spec.round,
-            position=spec.position,
-            side=spec.side,
-            parent_id=None,  # проставим вторым проходом: родитель создаётся позже
-        )
-        session.add(node)
-        await session.flush()
-        node_ids.append(node.id)
-        for uid in spec.member_ids:
-            session.add(
-                TaskStreamNodeMember(
-                    node_id=node.id, task_id=task.id, user_id=uid
-                )
-            )
-    for spec, node_id in zip(specs, node_ids, strict=True):
-        if spec.parent_index is not None:
-            child = await session.get(TaskStreamNode, node_id)
-            if child is not None:
-                child.parent_id = node_ids[spec.parent_index]
-    for uid in stream_user_ids:
-        session.add(TaskAssignment(task_id=task.id, user_id=uid))
-    session.add(TaskStream(task_id=task.id, stage=0, depth=depth))
-    await session.flush()
-
 
 async def _link_task_media(
     session: AsyncSession,

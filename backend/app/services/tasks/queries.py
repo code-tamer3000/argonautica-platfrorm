@@ -11,13 +11,11 @@ from app.schemas.task import (
     PairMemberOut,
     PairOut,
     ProgressOut,
-    StreamOut,
     TaskListOut,
     TaskOut,
     TaskTrackOut,
     TaskWithStatusOut,
 )
-from app.services import stream as stream_service
 from app.services.expedition_scope import selected_intake, task_in_expedition
 from app.services.graduation import is_graduated
 from app.services.media import (
@@ -149,20 +147,6 @@ async def _visible_pairs_for(
     return [await _build_pair_out(session, pair, viewer, submitted) for pair, submitted in pairs]
 
 
-async def _visible_stream_for(
-    session: AsyncSession, task: Task, viewer: User
-) -> StreamOut | None:
-    """Состояние потока глазами смотрящего. None для задач других типов.
-
-    Едет прямо в ответе задачи (как `pairs`), чтобы экран сетки открывался одним
-    запросом. Фильтрация видимости — внутри build_stream_out.
-    """
-    if task.type != "stream":
-        return None
-    stream = await stream_service.load_stream(session, task.id)
-    return await stream_service.build_stream_out(session, task, stream, viewer)
-
-
 async def get_task_list(
     session: AsyncSession, viewer: User, intake_id: int | None = None
 ) -> TaskListOut:
@@ -229,7 +213,7 @@ async def get_task_list(
                 | and_(Task.type.not_in(("common", "structure")), Task.id.in_(my_assigned_tasks))
             )
             # Отложенная публикация (база заданий): запланированная задача не
-            # видна не-админу, включая свою individual/pair/stream — common уже
+            # видна не-админу, включая свою individual/pair — common уже
             # закрыт внутри _visible_common_where, здесь добиваем остальные типы.
             where.append(published_where())
     elif intake_id is not None:
@@ -333,17 +317,15 @@ async def get_task_detail(
         )
     )
     counts = await _assignment_counts(session, [task.id])
-    # Список не загружает состояние stream. Деталь включает его для экрана сетки.
     card = await load_task_out(session, task)
     pairs = await _visible_pairs_for(session, task, current_user)
-    stream = await _visible_stream_for(session, task, current_user)
     recipients = (
-        0 if task.type in ("individual", "pair", "stream")
+        0 if task.type in ("individual", "pair")
         else await participant_count(session, task)
     )
     return task_with_status_out(
         task, card, my, counts.get(task.id, AssignmentCounts()),
-        now=now, participant_count=recipients, pairs=pairs, stream=stream,
+        now=now, participant_count=recipients, pairs=pairs,
     )
 
 
@@ -414,7 +396,7 @@ async def get_task_assignments(
     не сдавал (строки назначения у них нет — ленивое создание): у таких
     `assignment_id`/`status`/`reviewed_at` = None, submission_count = 0,
     deadline_at = дедлайн задачи как есть (override нечему быть — назначения нет).
-    Для individual/pair/stream — только реально назначенные (видимость там уже
+    Для individual/pair — только реально назначенные (видимость там уже
     через явное членство).
     """
     task = await load_task(session, task_id)

@@ -243,7 +243,7 @@ docs/MESSAGES.md «Threads (flat, Slack-style)».
 констрейнтом, они живут в `services/rooms.py`.
 
 **Что сломается, если поменять.** `messages.room_id`, `room_members`,
-`pinned_messages`, `calendar_events.room_id`, `task_stream_nodes.room_id` — все ссылаются
+`pinned_messages`, `calendar_events.room_id` — все ссылаются
 на одну `rooms.id`. Расщепление таблицы разносит эти FK по трём целям и ломает
 единый `assert_room_access`, на котором держится вся модель доступа к чату.
 
@@ -264,8 +264,7 @@ docs/ROOMS.md, docs/DATA_MODEL.md.
 - Мягкое по умолчанию, с явно перечисленными исключениями.
 
 **Решение.** `deleted_at` (NULL = живая строка) в `messages`, `kb_comments`, `tasks`,
-`task_comments`, `task_pairs`, `task_streams`, `task_stream_nodes`,
-`task_stream_options`. Единственное исключение — `cabin_entries`: физическое удаление.
+`task_comments`, `task_pairs`. Единственное исключение — `cabin_entries`: физическое удаление.
 
 **Почему.** Общее правило: удалённое сообщение остаётся целью FK
 (`thread_root_id`, `pinned_messages.message_id`, `notifications.message_id`,
@@ -948,6 +947,10 @@ ffmpeg-таймаута, иначе живую джобу отберут у ра
 `backend/app/worker/transcode.py`; docs/FILES.md «Video transcode», docs/DEPLOY.md.
 
 ---
+
+### Исторические решения по заданиям «Поток»
+
+ADR-025–028 описывают механику до её удаления в ARG-196.
 
 ## ADR-025. Членство в узлах потока денормализовано на все раунды
 

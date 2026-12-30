@@ -11,7 +11,6 @@ const TASK_TYPE_LABEL: Record<string, string> = {
   common: 'Общая',
   individual: 'Индивидуальная',
   pair: 'Парная',
-  stream: 'Поток',
   structure: 'Структура',
 }
 

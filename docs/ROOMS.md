@@ -23,10 +23,10 @@ Differences are behavior in code, not schema. Group/channel have their own `avat
   the room is intentionally unscoped; admins may access member rooms across intakes.
   The admin intake selector does not grant membership or reveal other members' rooms.
   `torch_scope` bypasses intake filtering; admins retain the separate direct-access
-  exception for Torch and task-stream-node groups. New groups inherit
+  exception for Torch. New groups inherit
   the creator's intake; an admin-created group uses the selected admin intake;
   ordinary DMs use the participant's intake (or the non-admin peer's intake for an
-  admin-created DM). Stream-task groups use `task.intake_id`.
+  admin-created DM).
 - **DM after an intake move:** a DM remains owned by its original intake and is
   hidden and denied to a participant now in another intake. Since `dm_key` is
   unique per user pair, asking to start that same DM returns the archived room;
@@ -40,8 +40,7 @@ Differences are behavior in code, not schema. Group/channel have their own `avat
   data out of Linear and source control. A remaining NULL on an ordinary room means
   it is intentionally cross-intake.
 - "Is the user in the room?" depends on type:
-  - `dm` / `group` → a `room_members` row exists (including for admins; Torch and
-    task-stream-node groups have their documented admin exception).
+  - `dm` / `group` → a `room_members` row exists (including for admins; Torch groups have their documented admin exception).
   - `channel` → the user is a platform participant (rule in code).
 - Member management (add/remove, owner/admin rights, idempotent, protects the last owner) for groups — both the backend endpoints and the frontend UI (`MembersDrawer.tsx`, ARG-154) expose add and remove, not just remove.
 - **Group read-only mode** (`rooms.is_readonly`, ARG-142): closes the composer to everyone but `role='admin'` in a `group` room — both top-level messages and thread replies (unlike the news channel below, threads are NOT exempt). Checked in `assert_can_post` (`app/api/messages.py`), independent of `assert_can_write`/`assert_room_access` — membership, visibility and read receipts are unaffected, only posting is closed. Toggled via `PATCH /api/rooms/{room_id}/readonly` (`{is_readonly: bool}`), admin-only — even the group's own owner cannot flip it. `RoomOut.is_readonly` lets the client hide the composer (`ChatPane.tsx`) instead of leaving a dead-end send button; the server 403s the same path regardless. Reactions and editing/deleting one's own already-sent messages are unaffected — this only gates new posts.
@@ -282,34 +281,6 @@ personal/news) accept `intake_id`/`plan_ids`.
     opened onto "all intakes at once", which read as noise once there are several. Fires
     **once per session** (a ref guard): after that, an admin picking «Все экспедиции»
     (back to `null`) in `/admin/expeditions` sticks — the auto-pick doesn't fight it.
-
-## Stream subgroup rooms
-
-- A `stream`-type task auto-creates one **group** room per bracket node at the moment
-  that node becomes *ready* — i.e. every member has submitted the text of its round
-  (`open_ready_node` → `ensure_node_room` in `services/stream.py`, modelled on
-  `ensure_news_channel`). There is no global stage flip: a pair that finishes early gets
-  its room immediately, while its neighbours are still writing. Name: `Поток «<задача>» · <Пара N|Четвёрка N|…|Финал>`;
-  `created_by` = the task's admin. The link lives on `task_stream_nodes.room_id` — there is
-  no column on `rooms`.
-- Group rooms have **no lazy membership** (`assert_room_access` rejects a group without a
-  `room_members` row), so rows are inserted for every node member at creation. A
-  participant of a 16-person stream ends up in 4 such rooms — one per round.
-- `RoomOut` carries `stream_node_id` / `stream_task_id` (resolved by a batch join in
-  `list_rooms`) so the client can hang the phrase-voting widget on those rooms.
-- Because the server creates them, members are told via the **`room.created`** WS event
-  (fired `after_commit`, per member); without it the room would only appear after a
-  reconnect. See [TASKS.md](TASKS.md) "Поток".
-- **The room closes when the node's phrase is approved** (`close_node_room`, called from
-  both approval paths — unanimity and an admin force). The stage is over; there is nothing
-  left to agree on, and leaving it open would keep a per-round chat around forever.
-  Closing = deleting the room's `room_members` rows: since group rooms have no lazy
-  membership, the room then disappears from every list and returns 403 to everyone,
-  admins included. The `rooms` row and its messages stay in the DB (there is no
-  `rooms.deleted_at`, and `messages` FK it) — history survives, it is just unreachable;
-  `task_stream_nodes.room_id` stays too, so `ensure_node_room` will not recreate it.
-  Members are told via the **`room.closed`** WS event; `StreamNodeOut.room_id` goes `null`
-  once the node is approved, so the UI stops linking to a room that would 403.
 
 ## Calendar link
 

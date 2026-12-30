@@ -34,7 +34,6 @@ import { useAuth } from '../auth/AuthContext'
 import { PlaylistCard } from '../../components/PlaylistCard'
 import { Attachment } from '../chat/Attachment'
 import { PairPanel } from './PairPanel'
-import { StreamPanel } from './stream/StreamPanel'
 import { TaskComposer } from './TaskComposer'
 import { StructurePanel } from './StructurePanel'
 import { isoToLocalInput, localInputToIso } from './TaskForm'
@@ -186,7 +185,6 @@ const TYPE_LABEL: Record<TaskType, string> = {
   common: 'Общая',
   individual: 'Индивидуальная',
   pair: 'Парная',
-  stream: 'Поток',
   structure: 'Структура',
 }
 
@@ -333,12 +331,6 @@ export function TaskDetail() {
       )}
       {task.type === 'pair' && (
         <PairPanel taskId={id} pairs={task.pairs ?? []} isAdmin={isAdmin} />
-      )}
-
-      {/* Поток: турнирная сетка со своей лестницей стадий. Сдача и треки не нужны —
-          работа участника это его версии текста внутри сетки. */}
-      {task.type === 'stream' && task.stream && (
-        <StreamPanel taskId={id} stream={task.stream} isAdmin={isAdmin} />
       )}
 
       {/* Участник: композер сдачи + свой статус (админ и автор перекрёстной задачи

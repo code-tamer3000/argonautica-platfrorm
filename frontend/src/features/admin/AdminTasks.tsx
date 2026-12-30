@@ -37,7 +37,6 @@ const TYPE_TABS: { value: TypeFilter; label: string }[] = [
   { value: 'individual', label: 'Индивидуальные' },
   { value: 'pair', label: 'Парные' },
   { value: 'structure', label: 'Структура' },
-  { value: 'stream', label: 'Поток' },
 ]
 
 /** `YYYY-MM-DD` → «2 июня 2026». */
@@ -205,10 +204,6 @@ export function AdminTasks() {
       toast('Добавьте хотя бы одну пару', 'error')
       return
     }
-    if (values.type === 'stream' && values.participant_ids.length < 2) {
-      toast('В потоке должно быть минимум два участника', 'error')
-      return
-    }
     createTask.mutate(
       {
         type: values.type,
@@ -224,7 +219,6 @@ export function AdminTasks() {
           values.type === 'pair'
             ? values.pairs.map(([a, b]) => ({ user_ids: [a, b] as [number, number] }))
             : undefined,
-        participant_ids: values.type === 'stream' ? values.participant_ids : undefined,
         media_asset_ids: values.media.map((m) => m.id),
         playlist_id: values.playlist?.id ?? null,
         intake_id: (values.type === 'common' || values.type === 'structure') ? values.intake_id : undefined,
