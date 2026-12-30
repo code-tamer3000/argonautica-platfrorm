@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import settings
-from app.db.legacy_stream import LegacyStreamSession
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +56,6 @@ engine: AsyncEngine = create_async_engine(
 
 SessionLocal = async_sessionmaker(
     bind=engine,
-    sync_session_class=LegacyStreamSession,
     expire_on_commit=False,   # объекты остаются пригодны после commit
     autoflush=False,
 )
