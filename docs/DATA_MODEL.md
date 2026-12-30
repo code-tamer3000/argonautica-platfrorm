@@ -815,3 +815,28 @@ It compares only registered tables, which keeps manual archives and unmanaged
 objects out of generated operations. Write and review table renames and drops
 explicitly. A downgrade of the preparation revision uses PostgreSQL's restrictive
 schema drop, which fails if any of the namespaces still contains objects.
+
+### Expedition membership expansion (ARG-236)
+
+`expeditions.memberships` has a stable ID and a unique pair of account and
+expedition IDs. During expansion the foreign keys use `public.users` and
+`public.intakes`. `expeditions.admins` and `expeditions.participants` use the
+membership ID as their primary key, allowing both profiles on the same
+membership. A participant's nullable enrollment time comes from a confirmed
+application when available. Legacy authorization continues to run against its
+existing sources.
+
+After applying the migration, the operator can populate the tables in a
+controlled migration environment with
+`python -m scripts.backfill_memberships --manifest /path/to/approved-profiles.json`
+from the backend environment. The JSON array contains entries such as
+`{"user_id": 100, "expedition_id": 10, "profile": "admin", "is_active": true}`.
+Use the reviewed account and expedition IDs for the target database. The approved
+historical participations and local admin assignments are tracked in Linear.
+
+The backfill uses current participant enrollments, confirmed applications with
+both IDs, and the reviewed map. It marks new memberships active for current
+participants or when explicitly approved. Historical profiles remain available
+as records for later migration. Legacy admin role alone does not create a
+profile. The transaction inserts missing memberships and profiles, preserves
+existing rows and IDs on reruns, and leaves global admin assignments to ARG-237.
