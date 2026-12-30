@@ -29,7 +29,6 @@ Strictly the project design system (palette `--color-bezdna`/`--color-more`/`--c
 
 - `features/auth` and `features/survey` `.card` — a centred, max-width layout wrapper for the whole screen, not a surface over the background.
 - `features/admin/dynamics` `.card` — same surface but with its own padding/gap plus `.cardActive`/`.cardGraduated` border modifiers; folding it in would mean threading those through the shared API for one caller.
-- `features/tasks/stream` `.note` and `.mark` (previously `.empty` and `.badge`) — an explanatory paragraph inside a panel and an inline annotation inside a blockquote. Neither reads as a centred empty state or a bordered uppercase pill; the names were the only thing they had in common with the primitives.
 
 The rule this suggests: match on what an element *is*, not on what its class is called. Two `.empty` rules in different modules were genuinely the same component; a third was a paragraph.
 

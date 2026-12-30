@@ -9,7 +9,6 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.models.message import Message
 from app.models.plan import Plan
 from app.models.room import Room, RoomMember, RoomPlan
-from app.models.task import TaskStreamNode
 from app.models.user import User
 from app.services.expedition_scope import room_in_expedition, selected_intake
 from app.services.media import presign_asset_urls
@@ -243,25 +242,6 @@ async def _load_dm_peers(
     return dm_peer_map, peers
 
 
-async def _load_stream_nodes(
-    session: AsyncSession, room_ids: list[int]
-) -> dict[int, tuple[int, int]]:
-    # Комнаты подгрупп потока — тоже батчем: клиент вешает на них виджет голосования.
-    node_rows = await session.execute(
-        select(
-            TaskStreamNode.room_id, TaskStreamNode.id, TaskStreamNode.task_id
-        ).where(
-            TaskStreamNode.room_id.in_(room_ids),
-            TaskStreamNode.deleted_at.is_(None),
-        )
-    )
-    return {
-        room_id: (node_id, task_id)
-        for room_id, node_id, task_id in node_rows.all()
-        if room_id is not None
-    }
-
-
 async def _load_room_list_data(
     session: AsyncSession, rooms: list[Room], current_user: User, ranks: dict[int, int]
 ) -> list[tuple[Room, RoomReadData]]:
@@ -278,7 +258,6 @@ async def _load_room_list_data(
         user_rank(current_user, ranks), ranks,
     )
 
-    stream_map = await _load_stream_nodes(session, room_ids)
     owner_plans = await _load_owner_plans(session, rooms)
     avatars = await presign_room_avatars(
         session, [room for room in rooms if room.is_personal or room.type == "group"]
@@ -303,7 +282,6 @@ async def _load_room_list_data(
             peer_id=peer_id,
             peer=peer,
             dm_write_locked=dm_write_locked,
-            stream_node=stream_map.get(room.id),
         )
         result.append((room, data))
     return result
@@ -370,13 +348,6 @@ async def load_room_detail(
         if peer_id is not None:
             peer = await session.get(User, peer_id)
 
-    node_row = await session.execute(
-        select(TaskStreamNode.id, TaskStreamNode.task_id).where(
-            TaskStreamNode.room_id == room.id,
-            TaskStreamNode.deleted_at.is_(None),
-        )
-    )
-    node = node_row.first()
     return room, RoomReadData(
         unread_count=unread_count,
         plan_ids=plan_ids,
@@ -385,5 +356,4 @@ async def load_room_detail(
         peer_id=peer_id,
         peer=peer,
         dm_write_locked=dm_write_locked,
-        stream_node=(node.id, node.task_id) if node is not None else None,
     )

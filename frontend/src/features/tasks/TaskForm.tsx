@@ -17,7 +17,6 @@ export const TYPE_LABEL: Record<TaskType, string> = {
   common: 'Общая',
   individual: 'Индивидуальная',
   pair: 'Парная',
-  stream: 'Поток',
   structure: 'Структура',
 }
 
@@ -46,8 +45,6 @@ export interface TaskFormValues {
   assignee_ids: number[]
   // Пары для type='pair': каждая — [userA, userB]. Организатор встречи выбирается сервером.
   pairs: [number, number][]
-  // Участники type='stream': сетку по ним строит сервер (build_bracket).
-  participant_ids: number[]
   media: MediaChip[]
   // Плейлист-вложение условия (docs/FILES.md «Плейлист») — null, если не прикреплён.
   playlist: PlaylistOut | null
@@ -111,8 +108,6 @@ export function TaskForm({ initial, createFromInitial = false, onSubmit }: TaskF
   const [assignees, setAssignees] = useState<number[]>([])
   // Пары для парного задания. Черновик текущей собираемой пары — [a, b].
   const [pairs, setPairs] = useState<[number, number][]>([])
-  // Участники потока — сетку (пары → четвёрки → …) собирает сервер.
-  const [streamers, setStreamers] = useState<number[]>([])
   const [draftA, setDraftA] = useState<number | ''>('')
   const [draftB, setDraftB] = useState<number | ''>('')
   // При редактировании инициализируем вложения из existing attachments.
@@ -124,7 +119,7 @@ export function TaskForm({ initial, createFromInitial = false, onSubmit }: TaskF
   // заменить/убрать: PATCH /api/tasks/{id} принимает playlist_id.
   const [playlist, setPlaylist] = useState<PlaylistOut | null>(initial?.playlist ?? null)
   // Изоляция общей задачи по потоку/тарифу (ARG-96) — не действует на
-  // individual/pair/stream, там видимость уже держится на назначении/членстве.
+  // individual/pair, там видимость уже держится на назначении/членстве.
   // Новая задача по умолчанию берёт «текущий поток» админа (ARG-104); при
   // редактировании — сохранённое значение как есть, даже если это null.
   const adminCurrentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
@@ -167,7 +162,7 @@ export function TaskForm({ initial, createFromInitial = false, onSubmit }: TaskF
   // счётчиком, чтобы «выбрал → переключил набор → потерял» не выглядело как пропажа.
   const hiddenSelected = (ids: number[]) => ids.filter((id) => !users.some((u) => u.id === id))
 
-  const needsPeople = !editing && (type === 'individual' || type === 'pair' || type === 'stream')
+  const needsPeople = !editing && (type === 'individual' || type === 'pair')
   const intakeFilterRow = needsPeople && intakes.length > 0 && (
     <div className={styles.formRow}>
       <label htmlFor="task_intake_filter">Набор получателей</label>
@@ -189,10 +184,6 @@ export function TaskForm({ initial, createFromInitial = false, onSubmit }: TaskF
       </select>
     </div>
   )
-
-  function toggleStreamer(id: number) {
-    setStreamers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
-  }
 
   function toggleAssignee(id: number) {
     setAssignees((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
@@ -226,7 +217,6 @@ export function TaskForm({ initial, createFromInitial = false, onSubmit }: TaskF
       kb_item_id: kbItemId,
       assignee_ids: assignees,
       pairs,
-      participant_ids: streamers,
       media,
       playlist,
       intake_id: type === 'structure' ? taskIntakeId ?? activeIntake?.id ?? null : taskIntakeId,
@@ -266,15 +256,6 @@ export function TaskForm({ initial, createFromInitial = false, onSubmit }: TaskF
                 onChange={() => setType('pair')}
               />
               Парная (взаимное обучение)
-            </label>
-            <label className={styles.checkLabel}>
-              <input
-                type="radio"
-                name="task-type"
-                checked={type === 'stream'}
-                onChange={() => setType('stream')}
-              />
-              Поток (турнирная сетка)
             </label>
             <label className={styles.checkLabel}>
               <input type="radio" name="task-type" checked={type === 'structure'}
@@ -449,29 +430,6 @@ export function TaskForm({ initial, createFromInitial = false, onSubmit }: TaskF
               Ещё выбрано из других наборов: {hiddenSelected(assignees).map(nameOf).join(', ')}
             </p>
           )}
-        </div>
-      )}
-
-      {!editing && type === 'stream' && (
-        <div className={styles.formRow}>
-          <label>Участники потока</label>
-          <div className={styles.mediaList}>
-            {users.map((u) => (
-              <label key={u.id} className={styles.checkLabel}>
-                <input
-                  type="checkbox"
-                  checked={streamers.includes(u.id)}
-                  onChange={() => toggleStreamer(u.id)}
-                />
-                {u.display_name}
-              </label>
-            ))}
-          </div>
-          <p className={styles.mediaEmpty}>
-            Выбрано: {streamers.length}. Сетку (пары → четвёрки → …) построит сервер.
-            {hiddenSelected(streamers).length > 0 &&
-              ` Из других наборов: ${hiddenSelected(streamers).map(nameOf).join(', ')}.`}
-          </p>
         </div>
       )}
 

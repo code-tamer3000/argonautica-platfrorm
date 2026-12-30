@@ -176,7 +176,7 @@ async def list_task_library(
     for t in tasks:
         total_recipients = (
             assignee_counts.get(t.id, 0)
-            if t.type in ("individual", "pair", "stream")
+            if t.type in ("individual", "pair")
             else await participant_count(session, t, plan_ids=task_plans.get(t.id, []))
         )
         root = t.source_task_id or t.id
@@ -217,10 +217,8 @@ async def republish_task(
     """Переиздать задачу («База заданий»): клон без сдач для другого потока.
 
     Всегда создаёт `common`-задачу — переиздание не переносит конкретных
-    адресатов прошлого потока (individual/pair/stream переиздаются только
-    вручную через обычное «Создать», подбором новых участников). Источник —
-    `pair`/`stream`, либо перекрёстная задача (`pair_id` не NULL) — 400: их
-    сетка/пары строятся от конкретных выбранных людей, клонировать нечего.
+    адресатов прошлого потока. Источники `pair`, `structure` и перекрёстные
+    задачи (`pair_id` не NULL) возвращают 400.
     409, если семейство этой задачи уже переиздано на целевой поток.
     """
     clone = await republish_library_task(session, task_id, body, created_by=current_admin.id)

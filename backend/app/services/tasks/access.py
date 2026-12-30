@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.survey import SurveyResponse
 from app.models.task import Task, TaskAssignment, TaskPair, TaskPairMember, TaskPlan
 from app.models.user import User
-from app.services import stream as stream_service
 from app.services.expedition_scope import selected_intake, task_in_expedition
 from app.services.graduation import GRADUATED_MESSAGE, is_graduated
 from app.services.visibility import intake_visible, plan_visibility_clause, plan_visible
@@ -121,7 +120,6 @@ async def assert_task_visible(
     - individual → у юзера есть строка task_assignments (адресат), ИЛИ юзер — автор
       перекрёстной задачи (created_by, задачу партнёру выдаёт участник);
     - pair → юзер состоит в одной из пар этого задания (task_pair_members);
-    - stream → юзер входит в сетку потока (task_stream_node_members).
     """
     if user.role == "admin":
         return
@@ -162,7 +160,7 @@ async def assert_task_visible(
             raise HTTPException(status.HTTP_403_FORBIDDEN, "No access to this task")
         # Уже сдал/приняли, пока держал нужный тариф — доступ остаётся, даже если
         # тариф потом сменили (назначение сильнее тарифа — тот же принцип, что и
-        # у individual/pair/stream, см. module docstring services/visibility.py).
+        # у individual/pair, см. module docstring services/visibility.py).
         # Без этого понижение тарифа задним числом стирало бы уже сделанную
         # работу вместо того чтобы просто закрыть НОВЫЕ задачи.
         already_done = await session.scalar(
@@ -183,11 +181,6 @@ async def assert_task_visible(
 
     if task.type == "pair":
         if await _is_pair_task_member(session, task.id, user.id):
-            return
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "No access to this task")
-
-    if task.type == "stream":
-        if await stream_service.is_stream_member(session, task.id, user.id):
             return
         raise HTTPException(status.HTTP_403_FORBIDDEN, "No access to this task")
 

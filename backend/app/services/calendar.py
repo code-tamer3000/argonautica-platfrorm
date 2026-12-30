@@ -194,7 +194,7 @@ async def _present_events(
             for tid, submitted, total in agg.all():
                 submitted_by_task[tid] = submitted
                 assigned_by_task[tid] = total
-            # Знаменатель: individual/pair/stream → число адресатов; common →
+            # Знаменатель: individual/pair → число адресатов; common →
             # участники, кому она видна (поток+тариф ARG-96).
             task_rows = list(
                 (
