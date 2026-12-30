@@ -39,8 +39,7 @@ class Task(Base):
     __tablename__ = "tasks"
     __table_args__ = (
         CheckConstraint(
-            # ARG-196: the cleanup release removes the legacy type from the database.
-            "type IN ('common', 'individual', 'pair', 'stream', 'structure')",
+            "type IN ('common', 'individual', 'pair', 'structure')",
             name="task_type_valid",
         ),
     )
