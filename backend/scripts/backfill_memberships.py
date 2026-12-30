@@ -5,9 +5,9 @@ import asyncio
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +27,16 @@ class ApprovedProfile(BaseModel):
     expedition_id: Annotated[int, Field(gt=0)]
     profile: Literal["participant", "admin"]
     is_active: bool
+    is_navigator: bool = False
+    can_view_cabin_entries: bool = False
+
+    @model_validator(mode="after")
+    def validate_profile_grants(self) -> Self:
+        if self.is_navigator and self.profile != "admin":
+            raise ValueError("Navigator requires an admin profile")
+        if self.can_view_cabin_entries and self.profile != "participant":
+            raise ValueError("Delegated Cabin review requires a participant profile")
+        return self
 
 
 async def backfill_memberships(
@@ -41,6 +51,8 @@ async def backfill_memberships(
     }
     participants: dict[MembershipKey, datetime | None] = dict.fromkeys(active)
     admins: set[MembershipKey] = set()
+    navigators: set[MembershipKey] = set()
+    cabin_reviewers: set[MembershipKey] = set()
 
     confirmed = await session.execute(
         select(
@@ -59,6 +71,10 @@ async def backfill_memberships(
         key = (entry.user_id, entry.expedition_id)
         if entry.is_active:
             active.add(key)
+        if entry.is_navigator:
+            navigators.add(key)
+        if entry.can_view_cabin_entries:
+            cabin_reviewers.add(key)
         if entry.profile == "admin":
             admins.add(key)
         else:
@@ -68,13 +84,22 @@ async def backfill_memberships(
     if not keys:
         return 0, 0, 0
 
+    membership_insert = insert(Membership)
     await session.execute(
-        insert(Membership).on_conflict_do_nothing(constraint="uq_memberships_user_expedition"),
+        membership_insert.on_conflict_do_update(
+            constraint="uq_memberships_user_expedition",
+            set_={"can_view_cabin_entries": True},
+            where=(
+                membership_insert.excluded.can_view_cabin_entries.is_(True)
+                & Membership.can_view_cabin_entries.is_(False)
+            ),
+        ),
         [
             {
                 "user_id": user_id,
                 "expedition_id": expedition_id,
                 "is_active": (user_id, expedition_id) in active,
+                "can_view_cabin_entries": (user_id, expedition_id) in cabin_reviewers,
             }
             for user_id, expedition_id in keys
         ],
@@ -90,9 +115,20 @@ async def backfill_memberships(
     }
 
     if admins:
+        admin_insert = insert(ExpeditionAdmin)
         await session.execute(
-            insert(ExpeditionAdmin).on_conflict_do_nothing(index_elements=["membership_id"]),
-            [{"membership_id": membership_ids[key]} for key in sorted(admins)],
+            admin_insert.on_conflict_do_update(
+                index_elements=["membership_id"],
+                set_={"is_navigator": True},
+                where=(
+                    admin_insert.excluded.is_navigator.is_(True)
+                    & ExpeditionAdmin.is_navigator.is_(False)
+                ),
+            ),
+            [
+                {"membership_id": membership_ids[key], "is_navigator": key in navigators}
+                for key in sorted(admins)
+            ],
         )
     if participants:
         await session.execute(
