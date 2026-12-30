@@ -840,3 +840,15 @@ participants or when explicitly approved. Historical profiles remain available
 as records for later migration. Legacy admin role alone does not create a
 profile. The transaction inserts missing memberships and profiles, preserves
 existing rows and IDs on reruns, and leaves global admin assignments to ARG-237.
+
+### Global administrators (ARG-237)
+
+`identity.platform_admins` stores a single global assignment per account.
+During expansion, its primary key and foreign key use `public.users.id`.
+The assignment is independent of every expedition membership and profile.
+
+To populate assignments on an approved migration copy, run
+`python -m scripts.backfill_platform_admins --user-id ID --user-id ID`
+with the confirmed account IDs for that database. The backfill adds missing
+assignments in one transaction. Existing application guards continue to use
+the legacy authorization sources until the corresponding access changes.
