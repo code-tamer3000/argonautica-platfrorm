@@ -49,33 +49,33 @@ def hide_legacy_stream(state: ORMExecuteState) -> None:
     options = []
     if task_ids:
         options += [
-            with_loader_criteria(Task, Task.id.not_in(task_ids), include_aliases=True),
+            with_loader_criteria(Task, lambda row: row.id.not_in(task_ids), include_aliases=True),
             with_loader_criteria(
-                TaskAssignment, TaskAssignment.task_id.not_in(task_ids), include_aliases=True
+                TaskAssignment, lambda row: row.task_id.not_in(task_ids), include_aliases=True
             ),
             with_loader_criteria(
                 CalendarEvent,
-                or_(CalendarEvent.task_id.is_(None), CalendarEvent.task_id.not_in(task_ids)),
+                lambda row: or_(row.task_id.is_(None), row.task_id.not_in(task_ids)),
                 include_aliases=True,
             ),
             with_loader_criteria(
                 Notification,
-                or_(Notification.task_id.is_(None), Notification.task_id.not_in(task_ids)),
+                lambda row: or_(row.task_id.is_(None), row.task_id.not_in(task_ids)),
                 include_aliases=True,
             ),
             with_loader_criteria(
                 MessageRef,
-                or_(MessageRef.kind != "task", MessageRef.ref_id.not_in(task_ids)),
+                lambda row: or_(row.kind != "task", row.ref_id.not_in(task_ids)),
                 include_aliases=True,
             ),
         ]
     if room_ids:
         options += [
-            with_loader_criteria(Room, Room.id.not_in(room_ids), include_aliases=True),
-            with_loader_criteria(Message, Message.room_id.not_in(room_ids), include_aliases=True),
+            with_loader_criteria(Room, lambda row: row.id.not_in(room_ids), include_aliases=True),
+            with_loader_criteria(Message, lambda row: row.room_id.not_in(room_ids), include_aliases=True),
             with_loader_criteria(
                 Notification,
-                or_(Notification.room_id.is_(None), Notification.room_id.not_in(room_ids)),
+                lambda row: or_(row.room_id.is_(None), row.room_id.not_in(room_ids)),
                 include_aliases=True,
             ),
         ]
