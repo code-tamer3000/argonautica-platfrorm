@@ -795,3 +795,23 @@ FK indexes are declared in the migrations, not on the model columns):
 Rule: **NEVER** include drops/recreates of these four indexes in a migration.
 After `make migration`, delete those lines from the generated file before committing;
 keep only the real changes. (Migrations are expand/contract only — see CLAUDE.md.)
+
+### PostgreSQL domain schemas (ARG-235)
+
+The preparation revision creates 11 empty schemas in the same database:
+`identity`, `expeditions`, `commerce`, `tasks`, `journal`, `knowledge`,
+`communications`, `personal`, `media`, `club` and `platform`.
+Existing tables and the connection search path stay in place during this step.
+Alembic uses the single `public.alembic_version` table in online and offline mode.
+The migration role needs database-level CREATE and owns the new schemas.
+
+New SQLAlchemy tables declare their schema in the shared metadata. References to
+new tables use schema-qualified targets such as `identity.users.id` once the
+target exists. While a target still lives in `public`, keep its legacy metadata
+key and qualify its schema explicitly in migration operations and direct SQL.
+
+Autogenerate reflects the default schema and any schemas declared by the models.
+It compares only registered tables, which keeps manual archives and unmanaged
+objects out of generated operations. Write and review table renames and drops
+explicitly. A downgrade of the preparation revision uses PostgreSQL's restrictive
+schema drop, which fails if any of the namespaces still contains objects.
