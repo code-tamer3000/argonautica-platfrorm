@@ -2,7 +2,6 @@
  * Пустое состояние. Сводит четыре расходившиеся версии:
  *   support, cabin      — --text-ui / --text-ghost
  *   app/notifications   — --text-label-md / --text-muted, padding --space-5
- *   tasks/stream        — 0.9rem (мимо шкалы) / --text-muted
  *   chat                — --text-muted, padding --space-8, на всю высоту
  * Каноника: --text-ui / --text-muted.
  */

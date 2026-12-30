@@ -263,10 +263,6 @@ export function useRealtime(): void {
           void qc.invalidateQueries({ queryKey: notificationsKey })
           void qc.invalidateQueries({ queryKey: dashboardKey })
           break
-        case 'room.created':
-          // Комнату завёл сервер (узел потока) — подтянуть её в список чатов.
-          qc.invalidateQueries({ queryKey: roomsKey })
-          break
         case 'room.renamed':
           // Владелец/админ переименовал группу (ARG-162) — патчим имя в кэше
           // списка комнат, шапка и список чата обновляются сразу без рефетча.
@@ -275,17 +271,6 @@ export function useRealtime(): void {
           )
           qc.invalidateQueries({ queryKey: ['room', e.room_id] })
           break
-        case 'room.closed': {
-          // Подгруппа потока утвердила фразу — сервер снял членство. Убираем комнату
-          // из списка сразу: доступа к ней больше нет, запрос отдал бы 403.
-          const closed = qc
-            .getQueryData<RoomOut[]>(roomsKey)
-            ?.find((r) => r.id === e.room_id)
-          patchRooms(qc, (rs) => rs.filter((r) => r.id !== e.room_id))
-          qc.invalidateQueries({ queryKey: roomsKey })
-          if (closed) notify({ title: closed.name ?? 'Чат', text: 'Этап пройден — чат подгруппы закрыт' })
-          break
-        }
         case 'task.created':
           qc.invalidateQueries({ queryKey: tasksKey })
           qc.invalidateQueries({ queryKey: dashboardKey })

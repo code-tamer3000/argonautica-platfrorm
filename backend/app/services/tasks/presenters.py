@@ -7,7 +7,6 @@ from app.models.task import Task, TaskAssignment, TaskSubmission
 from app.schemas.media import AttachmentOut, PlaylistOut
 from app.schemas.task import (
     PairOut,
-    StreamOut,
     SubmissionOut,
     TaskOut,
     TaskTrackOut,
@@ -61,12 +60,10 @@ def task_with_status_out(
     now: datetime,
     participant_count: int,
     pairs: list[PairOut] | None,
-    stream: StreamOut | None = None,
 ) -> TaskWithStatusOut:
     return TaskWithStatusOut(
         **dict(card),
         pairs=pairs,
-        stream=stream,
         my_status=task_status(
             task.type, task.deadline_at, assignment.status if assignment else None, now
         ),
@@ -82,7 +79,7 @@ def task_with_status_out(
             else counts.unreviewed
         ),
         total_recipients=(
-            counts.total if task.type in ("individual", "pair", "stream") else participant_count
+            counts.total if task.type in ("individual", "pair") else participant_count
         ),
     )
 

@@ -2,7 +2,7 @@
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.task import Task, TaskAssignment, TaskPairMember, TaskPlan, TaskStreamNodeMember
+from app.models.task import Task, TaskAssignment, TaskPairMember, TaskPlan
 from app.models.user import User
 from app.ws.pubsub import publish_user_event
 
@@ -17,7 +17,7 @@ async def task_recipients(session: AsyncSession, task: Task) -> list[int]:
 
     common → все юзеры платформы; individual → адресаты + автор (для перекрёстной
     задачи это выдавший участник, у него нет назначения) + админы; pair → оба
-    участника всех пар задания + админы; stream → все участники сетки + админы.
+    участника всех пар задания + админы.
     """
     if task.type == "structure":
         plans = select(TaskPlan.plan_id).where(TaskPlan.task_id == task.id)
@@ -33,16 +33,6 @@ async def task_recipients(session: AsyncSession, task: Task) -> list[int]:
     if task.type == "common":
         rows = await session.execute(select(User.id))
         return list(rows.scalars().all())
-
-    if task.type == "stream":
-        member_rows = await session.execute(
-            select(TaskStreamNodeMember.user_id).where(
-                TaskStreamNodeMember.task_id == task.id
-            )
-        )
-        ids = set(member_rows.scalars().all())
-        ids.update(await _admin_ids(session))
-        return list(ids)
 
     if task.type == "pair":
         member_rows = await session.execute(

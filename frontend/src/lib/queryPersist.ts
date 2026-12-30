@@ -11,7 +11,8 @@ import { expeditionRevision } from './apiClient'
 import { idbGet, idbSet, STORE_QUERYCACHE } from './idb'
 
 function cacheKey() {
-  return expeditionRevision ? `expedition.${expeditionRevision}` : 'v1'
+  // ARG-196: старый снимок мог содержать удалённые задания и комнаты.
+  return expeditionRevision ? `v2.expedition.${expeditionRevision}` : 'v2'
 }
 // Не поднимаем протухший кэш: если снимку больше суток — игнорируем.
 const MAX_AGE_MS = 24 * 60 * 60 * 1000

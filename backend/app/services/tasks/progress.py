@@ -32,8 +32,7 @@ async def compute_progress(session: AsyncSession, user: User) -> tuple[int, int]
 
     total (Y) = число общих неудалённых задач + число персональных задач юзера
     (неудалённых): individual (в т.ч. перекрёстные внутри пар) + pair (родительское
-    парное задание — у юзера есть назначение) + stream (поток, назначение на каждого
-    участника сетки). done (X) = сколько из них зачтено
+    парное задание — у юзера есть назначение). done (X) = сколько из них зачтено
     (назначение в статусе 'accepted'). Для общих задача в total считается всегда, а в
     done — только если юзер её сдал и она принята.
     """
@@ -55,7 +54,7 @@ async def compute_progress(session: AsyncSession, user: User) -> tuple[int, int]
             .select_from(TaskAssignment)
             .join(Task, Task.id == TaskAssignment.task_id)
             .where(
-                Task.type.in_(("individual", "pair", "stream")),
+                Task.type.in_(("individual", "pair")),
                 Task.deleted_at.is_(None),
                 TaskAssignment.user_id == user.id,
             )
@@ -143,7 +142,7 @@ async def overdue_tasks_for(
     common (через `_visible_common_where`, включая те, где строки назначения ещё
     нет вообще — implicit-доступ, не открыл к сроку тоже просрочка; учитывает
     персональный override `task_assignments.deadline_at`, ARG-133) +
-    individual/pair/stream (через явное назначение, дедлайн только задачный —
+    individual/pair (через явное назначение, дедлайн только задачный —
     override для них не заводится). Дедлайны раньше `OVERDUE_TASKS_SINCE` не
     учитываются. Возвращает (task_id, title, effective_deadline_at),
     отсортировано по дедлайну (старые сначала).
@@ -196,7 +195,7 @@ async def overdue_tasks_for(
         select(Task.id, Task.title, Task.deadline_at)
         .join(TaskAssignment, TaskAssignment.task_id == Task.id)
         .where(
-            Task.type.in_(("individual", "pair", "stream")),
+            Task.type.in_(("individual", "pair")),
             Task.deleted_at.is_(None),
             Task.deadline_at.is_not(None),
             Task.deadline_at >= OVERDUE_TASKS_SINCE,
@@ -219,7 +218,7 @@ async def late_submissions_count(session: AsyncSession, user: User) -> int:
     считая с `users.discipline_reset_at` (NULL — с начала). Считаем по времени
     ПЕРВОЙ сдачи трека (та, что и ставит `late=True` при создании — см.
     `create_submission`), а не по `task_assignments.created_at`: для
-    individual/pair/stream строка назначения создаётся при выдаче задачи, а не
+    individual/pair строка назначения создаётся при выдаче задачи, а не
     в момент сдачи, и её `created_at` не совпадает с моментом просрочки.
     """
     first_submission_at = (

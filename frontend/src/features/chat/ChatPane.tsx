@@ -26,7 +26,6 @@ import { MessageActionsMenu } from './MessageActionsMenu'
 import { MessageList, type MessageListHandle } from './MessageList'
 import { useMessageMenu } from './useMessageMenu'
 import { PinsBar } from './PinsBar'
-import { StreamRoomWidget } from '../tasks/stream/StreamRoomWidget'
 import { PinsDrawer } from './PinsDrawer'
 import { TypingIndicator } from './TypingIndicator'
 import { UserProfileModal } from './UserProfileModal'
@@ -43,14 +42,7 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
   const [searchParams, setSearchParams] = useSearchParams()
   const { data: rooms, isLoading: roomsLoading } = useRooms()
   const listedRoom = rooms?.find((r) => r.id === roomId)
-  // Комнаты нет в списке (админ вошёл в комнату подгруппы потока — членства нет,
-  // либо офлайн и rooms вообще не подтверждён) — дотягиваем метаданные точечным
-  // запросом. Раньше гейт был `!!rooms && !listedRoom`: если rooms целиком не
-  // загрузился (офлайн, ни разу не персистился в этой сессии — data===undefined),
-  // точечный запрос никогда не включался, и `!room` ниже висел спиннером
-  // НАВСЕГДА. Ждём именно settled (`!roomsLoading`), а не «rooms успешно
-  // загружен» — офлайн-провал rooms не должен блокировать попытку достать
-  // комнату отдельно.
+  // Запрашиваем метаданные отдельно после загрузки списка, если комнаты в нём нет.
   const {
     data: fetchedRoom,
     isLoading: fetchedRoomLoading,
@@ -481,10 +473,6 @@ export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpe
       </header>
       {room.type !== 'channel' && (
         <PinsBar roomId={roomId} onOpenList={() => setShowPins(true)} onNavigate={navigateToMessage} />
-      )}
-      {/* Комната подгруппы потока — голосование за общую фразу над лентой. */}
-      {room.stream_node_id != null && room.stream_task_id != null && (
-        <StreamRoomWidget taskId={room.stream_task_id} nodeId={room.stream_node_id} />
       )}
       {messagesOfflineEmpty && (
         <div className="center muted" style={{ padding: 'var(--space-4)' }}>

@@ -63,9 +63,7 @@ async def mark_read(
 
     if membership is None:
         if room.type != "channel":
-            # Админ-оверсайт в комнате подгруппы потока: членства нет и не заводим
-            # (комната не должна всплывать в его списке чатов). Прочтение ему не
-            # трекаем — просто отдаём непрочитанные относительно запрошенной точки.
+            # Админу «Факела» без членства курсор прочтения не сохраняем.
             unread = await _unread_count(
                 session, room_id, current_user, body.last_read_message_id
             )

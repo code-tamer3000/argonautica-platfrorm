@@ -193,9 +193,6 @@ export interface RoomOut {
   created_by: number
   peer_id?: number
   peer_is_intake_navigator?: boolean
-  // Комната подгруппы потока: над композером висит голосование за общую фразу.
-  stream_node_id?: number | null
-  stream_task_id?: number | null
   // Только channel: изоляция по потоку/тарифу (ARG-96).
   intake_id?: number | null
   plan_ids?: number[]
@@ -902,8 +899,6 @@ export type WsEvent =
     }
   // Сервер добавил юзера в новую комнату (комнаты узлов потока) — список комнат
   // надо перечитать, иначе она появится только после reconnect.
-  | { type: 'room.created'; room_id: number }
-  | { type: 'room.closed'; room_id: number }
   // Группу переименовали (ARG-162) — свежее имя приходит целиком, клиент патчит
   // его в кэше списка комнат без рефетча (см. useRealtime.ts).
   | { type: 'room.renamed'; room_id: number; name: string }

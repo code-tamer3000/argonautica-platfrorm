@@ -145,12 +145,11 @@ async def test_scheduled_task_deadline_hidden_from_calendar(
 
     events = await client.get("/api/calendar/events", headers=member_h)
     assert events.status_code == 200
-    titles = [e["title"] for e in events.json()]
-    assert f"Дедлайн: {task['title']}" not in titles
+    assert all(event["task_id"] != task["id"] for event in events.json())
 
     admin_events = await client.get("/api/calendar/events", headers=admin_h)
-    admin_titles = [e["title"] for e in admin_events.json()]
-    assert f"Дедлайн: {task['title']}" in admin_titles
+    assert admin_events.status_code == 200
+    assert any(event["task_id"] == task["id"] for event in admin_events.json())
 
 
 async def test_null_publish_at_behaves_as_before(
