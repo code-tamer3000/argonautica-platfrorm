@@ -69,6 +69,25 @@ or unknown expedition returns no capabilities.
 The resolver reads the assignments from PostgreSQL on each call. Existing
 HTTP, session and WebSocket entry points adopt it in their respective tasks.
 
+## Participation session (ARG-262)
+
+`identity.expedition_sessions` stores the selected expedition and revision for
+each authenticated sid. Initial selection checks the old session choice and
+the account preference against current capabilities. Legacy values of `0`
+and `NULL` do not select a concrete expedition. The account preference is used
+only when initializing a session; switching one sid does not switch another.
+
+Scoped writes call `require_participation_context` with the signed-in account,
+sid, client revision and expedition resolved from the object. The shared
+session lock is held through the caller's transaction and serializes the write
+with an exclusive switch. The server reads live capabilities; the stored
+snapshot only detects a changed authorization state. A stale revision or
+changed capability set requires reloading the context. Reloading clears an
+inaccessible selection and rotates the revision.
+
+The legacy selector continues to read and write `public.expedition_sessions`.
+The HTTP endpoints and client adopt the new context in subsequent changes.
+
 ## JWT flow
 
 - **Access token** — short-lived, stateless, sent as `Authorization: Bearer <token>`.

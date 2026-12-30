@@ -5,6 +5,7 @@ Alembic для autogenerate (env.py делает `import app.models`).
 """
 from app.models.cabin import CabinEntry
 from app.models.calendar import CalendarEvent, CalendarEventPlan
+from app.models.domain_catalog import Expedition, ExpeditionPlan
 from app.models.expedition import ExpeditionLock, IntakeStage
 from app.models.faq import FaqItem
 from app.models.feedback import Feedback
@@ -21,6 +22,7 @@ from app.models.media import MediaAsset
 from app.models.membership import ExpeditionAdmin, Membership, Participant
 from app.models.message import Message, MessageAttachment, MessageRef, PinnedMessage
 from app.models.notification import Notification
+from app.models.participation_session import ParticipationSession
 from app.models.plan import Plan
 from app.models.platform_admin import PlatformAdmin
 from app.models.playlist import Playlist, PlaylistTrack
@@ -43,6 +45,9 @@ from app.models.user import User
 __all__ = [
     "User",
     "PlatformAdmin",
+    "ParticipationSession",
+    "Expedition",
+    "ExpeditionPlan",
     "Room",
     "RoomMember",
     "RoomPlan",
