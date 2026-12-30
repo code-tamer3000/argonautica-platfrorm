@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, require_participant
+from app.api.deps import get_current_active_user
 from app.db.session import get_session
 from app.models.user import User
 from app.schemas.argonaut import ArgonautDetailOut, ArgonautsListOut
@@ -17,11 +17,7 @@ async def _deny_cheap_tariff(
     current_user: Annotated[User, Depends(get_current_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> None:
-    """Держатель самого дешёвого тарифа (`CHEAP_TARIFF_NAME`) не видит раздел
-    целиком — не только исключён из ростера как объект (было раньше), но и не
-    открывает его сам. Отдельная от `is_observer` проверка (та же асимметрия, что
-    в `is_cheap_tariff`/`diary_visible`): наблюдатель и дешёвый тариф — две
-    независимые группы с урезанным доступом."""
+    """Закрывает раздел для держателя тарифа «Наблюдатель»."""
     if await is_cheap_tariff(session, current_user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -32,7 +28,7 @@ async def _deny_cheap_tariff(
 router = APIRouter(
     prefix="/api/argonauts",
     tags=["argonauts"],
-    dependencies=[Depends(require_participant), Depends(_deny_cheap_tariff)],
+    dependencies=[Depends(get_current_active_user), Depends(_deny_cheap_tariff)],
 )
 
 

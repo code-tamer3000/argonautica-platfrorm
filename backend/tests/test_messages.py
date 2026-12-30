@@ -930,28 +930,6 @@ async def test_cannot_forward_to_news_without_admin(
     assert resp.status_code == 403
 
 
-async def test_observer_cannot_forward(
-    client: AsyncClient,
-    make_user: MakeUser,
-    make_room: MakeRoom,
-    add_membership: AddMembership,
-) -> None:
-    author = await make_user()
-    room = await make_room(created_by=author.id)
-    await add_membership(room.id, author.id, "owner")
-    author_headers = await _headers(client, author)
-    src = await _send(client, author_headers, room.id, content="hi")
-
-    observer = await make_user(is_observer=True)
-    observer_headers = await _headers(client, observer)
-    resp = await client.post(
-        f"/api/rooms/{room.id}/messages/{src['id']}/repost",
-        headers=observer_headers,
-        params={"target_room_id": room.id},
-    )
-    assert resp.status_code == 403
-
-
 # --- Регресс: publish-before-commit («отправлено, но потерялось») ------------
 # Раньше WS-событие message_new публиковалось ДО commit транзакции. Если commit
 # падал (blue-green, обрыв Postgres), подписчики уже видели сообщение, а в БД

@@ -251,7 +251,6 @@ async def test_news_post_only_notifies_participants_in_its_intake(
     other_admin = await make_user(role="admin")
     participant = await make_user(intake_starts_on=date.today() - timedelta(days=3))
     outsider = await make_user(intake_id=admin.intake_id)
-    observer = await make_user(intake_id=participant.intake_id, is_observer=True)
     news = await ensure_news_channel(session, participant.intake_id)
     assert news is not None
     await session.commit()
@@ -266,7 +265,7 @@ async def test_news_post_only_notifies_participants_in_its_intake(
     assert data["unread_count"] == 1
     assert item["kind"] == "news"
     assert item["actor_id"] == admin.id
-    for user in (admin, other_admin, outsider, observer):
+    for user in (admin, other_admin, outsider):
         assert await _db_count(session, user.id) == 0
 
     await _read_message(client, headers, news.id, post["id"])

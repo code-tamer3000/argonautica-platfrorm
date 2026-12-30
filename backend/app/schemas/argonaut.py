@@ -26,9 +26,6 @@ class ArgonautOut(BaseModel):
     plan_id: int | None = None
     plan_name: str | None = None
     tasks_done: int
-    # Не колонка БД, а признак секции «Наблюдатели»: флаг `users.is_observer` ЛИБО
-    # тариф OBSERVER_TARIFF_NAME (см. services/argonauts.py `_roster`).
-    is_observer: bool = False
 
 
 class ArgonautsListOut(BaseModel):
@@ -72,7 +69,6 @@ class ArgonautDetailOut(BaseModel):
     plan_id: int | None = None
     plan_name: str | None = None
     tasks_done: int
-    is_observer: bool = False
     diary_room_id: int | None = None
     tasks: list[ArgonautTaskOut]
     expedition_feat: str | None = None

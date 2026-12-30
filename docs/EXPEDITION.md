@@ -11,10 +11,6 @@ notifications, news). Four of the six stages carry an **element lock**: a privat
 the participant fills once a stage's broadcast has aired, with a Gene Key hexagram (see
 [GENE_KEYS.md](GENE_KEYS.md)).
 
-> **Observers** have no dashboard: `/api/dashboard` and `/api/expedition` sit behind
-> `require_participant` → 403. `/` sends an observer straight to `/kb` (client-side),
-> same as before this feature existed.
-
 ## The six stages
 
 A stage's **broadcast (эфир) opens it**; it runs until the next stage's broadcast. Order
@@ -65,7 +61,7 @@ by assembling the two trigrams) always lets you pick a specific number, not a ra
 
 Unlike Dynamics' window-closed 403, **locks stay enterable through graduation and past
 `intakes.ends_on`** — `PUT /api/expedition/locks/{element}` sits behind
-`require_participant` only, not `require_ongoing_participant`. The meaning of a stage
+`get_current_active_user`. The meaning of a stage
 can land after the expedition's formal end; nothing about the mechanic requires cutting
 it off.
 
@@ -176,7 +172,7 @@ already carry that information, so a separate legend repeated it.
 One aggregate for the landing screen — assembled from existing per-domain functions
 (`dynamics.get_my_day_statuses`/`get_structure`, `tasks.list_tasks`,
 `calendar.list_events`, `notifications.list_notifications`, plus a small news-preview
-query), not new business logic. Behind `require_participant`.
+query), not new business logic. Behind `get_current_active_user`.
 
 ```
 {

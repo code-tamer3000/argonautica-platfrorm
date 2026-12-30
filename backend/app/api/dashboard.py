@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, require_participant
+from app.api.deps import get_current_active_user
 from app.db.session import get_session
 from app.models.message import Message
 from app.models.room import Room, RoomPlan
@@ -33,7 +33,7 @@ from app.services.visibility import is_cheap_tariff, plan_visibility_clause
 router = APIRouter(
     prefix="/api/dashboard",
     tags=["dashboard"],
-    dependencies=[Depends(require_participant)],
+    dependencies=[Depends(get_current_active_user)],
 )
 
 # Сколько строк показывать в каждой карточке — экран, не полный список раздела.

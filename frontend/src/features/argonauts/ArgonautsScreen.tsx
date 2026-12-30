@@ -20,7 +20,7 @@ function Tile({ a, isOwn }: { a: ArgonautOut; isOwn: boolean }) {
     >
       <Avatar name={a.display_name} url={a.avatar_url} size={64} />
       <div className={styles.tileName}>{a.display_name}</div>
-      {a.role !== 'admin' && !a.is_observer && a.tasks_done > 0 && (
+      {a.role !== 'admin' && a.plan_name !== 'Наблюдатель' && a.tasks_done > 0 && (
         <div className={styles.tileMeta}>
           Выполнено {a.tasks_done} {plural(a.tasks_done, ['задача', 'задачи', 'задач'])}
         </div>
@@ -37,11 +37,10 @@ const SECTION_LABELS: Record<string, string> = {
 }
 
 /** Ключ секции ростера: админы (сервер ставит их первыми), затем тарифы, затем
- * наблюдатели одной секцией — у них может быть любой тариф либо тариф
- * «Наблюдатель», группирует их именно флаг, а не plan_id. */
+ * держатели тарифа «Наблюдатель» одной секцией. */
 function argonautSectionKey(a: ArgonautOut): { id: number | null; name: string | null } {
   if (a.role === 'admin') return { id: -1, name: 'Админы' }
-  if (a.is_observer) return { id: -2, name: 'Наблюдатели' }
+  if (a.plan_name === 'Наблюдатель') return { id: -2, name: 'Наблюдатели' }
   return { id: a.plan_id, name: a.plan_name && (SECTION_LABELS[a.plan_name] ?? a.plan_name) }
 }
 

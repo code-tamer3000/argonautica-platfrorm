@@ -196,7 +196,7 @@ def fetch_users() -> list[dict]:
     return run_sql(f"""
         SELECT json_agg(row_to_json(t)) FROM (
             SELECT id, username, display_name FROM users
-            WHERE (role = 'participant' AND is_observer = false)
+            WHERE role = 'participant'
                OR username IN ({extra})
             ORDER BY id
         ) t;

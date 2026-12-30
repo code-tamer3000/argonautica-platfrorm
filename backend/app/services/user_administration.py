@@ -21,7 +21,6 @@ _PATCHABLE_FIELDS = {
     "can_create_groups",
     "can_access_cabin",
     "can_view_cabin_entries",
-    "is_observer",
     "is_navigator",
     "diary_public",
     "role",
@@ -84,8 +83,6 @@ async def update_user(
     changes = body.model_dump(exclude_unset=True)
     # Переход «доступ к Каюте закрыт → открыт» — повод уведомить участника (после flush).
     grant_cabin = changes.get("can_access_cabin") is True and not user.can_access_cabin
-    # Наблюдатель и админ взаимоисключаемы: у админа полный доступ, наблюдатель —
-    # пассивный. Итоговое (с учётом переданных полей) состояние не должно быть «и то, и то».
     # Перевод в другой набор двигает окно Динамики — набор обязан существовать.
     # Отвязать участника от набора через PATCH нельзя: набор обязателен (см. provision_user).
     if "intake_id" in changes:
@@ -108,13 +105,6 @@ async def update_user(
         if await session.get(Plan, changes["plan_id"]) is None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Тариф не найден")
     final_role = changes.get("role", user.role)
-    final_observer = changes.get("is_observer", user.is_observer)
-    if final_role == "admin" and final_observer:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "Админ не может быть наблюдателем — это взаимоисключающие режимы",
-        )
-    # Навигатор (ARG-110) имеет смысл только у admin — по образцу is_observer выше.
     final_navigator = changes.get("is_navigator", user.is_navigator)
     if final_role != "admin" and final_navigator:
         raise HTTPException(

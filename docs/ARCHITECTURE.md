@@ -147,7 +147,6 @@ erDiagram
         boolean must_change_password "выдан одноразовый пароль"
         boolean can_create_groups "грант"
         boolean can_access_cabin "грант, см. CABIN"
-        boolean is_observer "режим наблюдателя"
         boolean is_navigator "обход рангового ограничения записи админу"
         boolean diary_public "ручной opt-in: дневник виден своему потоку"
         boolean survey_required "гейт всей платформы"
@@ -969,7 +968,7 @@ sequenceDiagram
 
     C2->>BB: typing room_id
     BB->>R: PUBLISH room:{id} typing
-    Note over BB: наблюдатель и выпускник «печатает…» не шлют
+    Note over BB: для «печатает…» тоже проверяется право записи
 
     Note over C2,BB: при blue-green переключении сокеты старого цвета рвутся —<br/>клиент ОБЯЗАН переподключиться и переподписаться
     BB->>R: при отключении DECR presence:count + SREM presence:online, при нуле — PUBLISH presence offline

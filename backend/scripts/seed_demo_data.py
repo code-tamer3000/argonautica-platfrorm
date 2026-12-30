@@ -97,12 +97,10 @@ async def main() -> None:
             dict(
                 username="elena_s",
                 display_name="Елена Смирнова",
-                is_observer=True,
             ),
             dict(
                 username="sergey_m",
                 display_name="Сергей Морозов",
-                is_observer=True,
             ),
             dict(
                 username="olga_v",
@@ -137,7 +135,6 @@ async def main() -> None:
                 password_hash=hash_password(PASSWORD),
                 role=spec.get("role", "participant"),
                 can_access_cabin=spec.get("can_access_cabin", False),
-                is_observer=spec.get("is_observer", False),
                 survey_required=spec.get("survey_required", False),
                 graduated_at=spec.get("graduated_at"),
                 intake_id=intakes[spec.get("intake", "current")].id,

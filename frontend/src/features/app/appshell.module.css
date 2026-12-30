@@ -306,13 +306,12 @@
   50% { opacity: 1; }
 }
 
-/* Заглушка «Режим наблюдателя» — экран закрытого раздела (см. ObserverBlocked). */
-.observerBlocked {
+.accessNotice {
   gap: var(--space-3);
   padding: var(--space-6);
   text-align: center;
 }
-.observerBlockedIcon {
+.accessNoticeIcon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -321,12 +320,12 @@
   transform: scale(1.6);
   margin-bottom: var(--space-3);
 }
-.observerBlockedTitle {
+.accessNoticeTitle {
   margin: 0;
   color: var(--text-primary);
   font-family: var(--font-t4);
 }
-.observerBlockedText {
+.accessNoticeText {
   margin: 0;
   max-width: 34ch;
   color: var(--text-secondary);
@@ -363,7 +362,7 @@
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }
-.observerBlockedLink {
+.accessNoticeLink {
   margin-top: var(--space-2);
   color: var(--accent);
   font-size: var(--text-ui);

@@ -52,8 +52,6 @@ export interface UserOut {
   can_create_groups: boolean
   can_access_cabin: boolean
   can_view_cabin_entries: boolean
-  // Режим наблюдателя: пассивный доступ «только к материалам» (см. AppShell).
-  is_observer: boolean
   // Навигатор (ARG-110): только у role='admin'.
   is_navigator: boolean
   // Самый дешёвый тариф (ARG-114): видит только свой дневник, не «Все дневники».
@@ -99,7 +97,7 @@ export interface PublicUserOut {
 }
 
 // «Аргонавты» (ростер потока + профиль участника) — состав фильтруется на
-// сервере (свой intake, без наблюдателей/админов), задачи — только видимые
+// сервере (свой intake), задачи — только видимые
 // смотрящему common-задачи (двойной фильтр поток+тариф, как в разделе «Задачи»).
 export interface ArgonautOut {
   id: number
@@ -110,8 +108,6 @@ export interface ArgonautOut {
   plan_id: number | null
   plan_name: string | null
   tasks_done: number
-  /** Секция «Наблюдатели»: флаг users.is_observer ЛИБО тариф «Наблюдатель». */
-  is_observer: boolean
 }
 
 // ARG-155/165: ответ GET /api/argonauts — объект, не голый массив. `torch`
@@ -146,7 +142,6 @@ export interface ArgonautDetailOut {
   plan_id: number | null
   plan_name: string | null
   tasks_done: number
-  is_observer: boolean
   diary_room_id: number | null
   tasks: ArgonautTaskOut[]
   // Текст последней сдачи задачи «Освобождаем оперативку» (см. docs/ARGONAUTS.md).
@@ -467,7 +462,6 @@ export interface AdminUserOut {
   can_create_groups: boolean
   can_access_cabin: boolean
   can_view_cabin_entries: boolean
-  is_observer: boolean
   // Навигатор (ARG-110): только у role='admin' — доступен для лички любому
   // тарифу своего потока, минуя ранговое ограничение.
   is_navigator: boolean

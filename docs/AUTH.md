@@ -10,18 +10,7 @@
 - **Per-flag grants** (not roles), admin-togglable via `PATCH /api/admin/users/{id}`:
   - `can_create_groups` (default true) — may create group rooms.
   - `can_access_cabin` (default false) — see [CABIN.md](CABIN.md).
-  - `is_observer` (default false) — **observer mode**: passive, materials-only access.
   - `graduated_at` (NULL by default) — **экспедиция пройдена**, set by submitting the exit survey: not a gate but an end-of-path state (Dynamics hidden, Tasks collapse to submitted, Рубка read-only). See [SURVEY.md](SURVEY.md).
-    Keeps **only** КБ ([KB.md](KB.md)) and Генные ключи ([GENE_KEYS.md](GENE_KEYS.md)),
-    plus own Профиль and Техподдержка.
-    **Loses** Рубка **and Новости** (all chat, including the news channel — no room
-    access at all), Задачи ([TASKS.md](TASKS.md)), Календарь ([CALENDAR.md](CALENDAR.md)),
-    Каюта (even if `can_access_cabin`), Динамика ([DYNAMICS.md](DYNAMICS.md)) and the
-    notification feed ([NOTIFICATIONS.md](NOTIFICATIONS.md)). Mutually exclusive with
-    `admin` (a request that would make a user both → 400). Enforced by
-    `require_participant` (whole-router on tasks/calendar/dynamics/notifications),
-    `assert_room_access` (403 on every room for observers) for chat, and
-    `require_cabin_access`.
   - `is_navigator` (default false, only meaningful with `role=admin`) — this
     specific admin is visible and messageable in «начать чат» for EVERY tariff
     rank of their own intake, bypassing the top-2-tariff write-permission rule
@@ -87,13 +76,13 @@
 
 - Whole router under `require_admin`.
 - `POST /users` — server generates a one-time password, returns it **once**, sets `must_change_password=true`.
-- `PATCH /users/{id}` — whitelisted fields only (`role`, `can_create_groups`, `can_access_cabin`, `is_observer`, `is_navigator`, `diary_public`, `intake_id`, `plan_id`). Toggling `can_access_cabin` false→true sends a `cabin_granted` notification — see [NOTIFICATIONS.md](NOTIFICATIONS.md). Setting `is_observer=true` on an admin (or `role=admin` on an observer) → 400 (mutually exclusive); setting `is_navigator=true` or `diary_public=true` on a non-admin → 400. Setting `plan_id` to an id that doesn't exist in `plans` → 400; changing it syncs dm memberships in both directions as described above.
+- `PATCH /users/{id}` — whitelisted fields only (`role`, `can_create_groups`, `can_access_cabin`, `is_navigator`, `diary_public`, `intake_id`, `plan_id`). Toggling `can_access_cabin` false→true sends a `cabin_granted` notification — see [NOTIFICATIONS.md](NOTIFICATIONS.md). Setting `is_navigator=true` or `diary_public=true` on a non-admin → 400. Setting `plan_id` to an id that doesn't exist in `plans` → 400; changing it syncs dm memberships in both directions as described above.
 - Bulk account creation runbook and the password-delivery bot: [OPERATIONS in archive] and [TELEGRAM_BOT.md](TELEGRAM_BOT.md).
 - **First admin (chicken-and-egg):** `POST /users` requires an admin already logged in, so the very first account on a fresh stack can't come from it. `backend/scripts/bootstrap_admin.py` is the one exception — run inside the backend container (`python -m scripts.bootstrap_admin <username>`): creates the user with `role=admin` if new (one-time password printed once), or promotes it in place if it already exists. Idempotent, safe to rerun. `make local-up` runs it automatically for `admin` on the local stack.
 
 ## Authorization — threat #1
 
-Every read/action checks membership/role **server-side**; never trust client-supplied `id`/`room_id` (IDOR / broken access control). Dependency chain in `api/deps.py`: `get_current_user → get_current_active_user → require_admin`. `get_current_active_user` is also the platform-wide gate: it rejects users who must change their password (`must_change_password`) and users who owe the exit survey (`survey_required` → 403 `Survey required`, see [SURVEY.md](SURVEY.md)). The WS handshake rejects both flags too. Cabin adds `require_cabin_access`; observer-closed sections add `require_participant` (rejects `is_observer`); Dynamics adds `require_ongoing_participant` (also rejects graduates, `graduated_at`). See per-endpoint patterns in [API_CONVENTIONS.md](API_CONVENTIONS.md).
+Every read/action checks membership/role **server-side**; never trust client-supplied `id`/`room_id` (IDOR / broken access control). Dependency chain in `api/deps.py`: `get_current_user → get_current_active_user → require_admin`. `get_current_active_user` is also the platform-wide gate: it rejects users who must change their password (`must_change_password`) and users who owe the exit survey (`survey_required` → 403 `Survey required`, see [SURVEY.md](SURVEY.md)). The WS handshake rejects both flags too. Cabin adds `require_cabin_access` and Dynamics adds `require_not_graduated` (rejects graduates, `graduated_at`). See per-endpoint patterns in [API_CONVENTIONS.md](API_CONVENTIONS.md).
 
 ## Security notes
 

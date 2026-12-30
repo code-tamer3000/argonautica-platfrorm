@@ -241,8 +241,7 @@ async def participant_count(
     Общая задача адресована каждому участнику (role='participant'), но строки
     назначений создаются лениво — поэтому «из скольки» считаем по числу
     участников, а не по числу уже созданных назначений. Считаем только тех, кому
-    задача видна: наблюдатели (`is_observer`) не имеют доступа к разделу «Задачи»
-    вовсе (см. `require_participant`), а поток/тариф гейтятся тем же правилом
+    задача видна: поток и тариф проверяются тем же правилом
     ARG-96, что и `assert_task_visible`/`_visible_common_where` — иначе задача,
     выданная одному тарифу, показывала бы знаменателем всех участников платформы.
 
@@ -257,7 +256,6 @@ async def participant_count(
         ).all()
     filters: list[ColumnElement[bool]] = [
         User.role == "participant",
-        User.is_observer.is_(False),
     ]
     if task.intake_id is not None:
         filters.append(User.intake_id == task.intake_id)

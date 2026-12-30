@@ -126,13 +126,6 @@ async def test_dashboard_tasks_progress_tracks_accepted_and_review(
     assert pending_task["id"] not in {t["id"] for t in body["active_tasks"]}
 
 
-async def test_observer_has_no_dashboard(client: AsyncClient, make_user: MakeUser) -> None:
-    observer = await make_user(is_observer=True)
-    headers = await _headers(client, observer)
-    resp = await client.get("/api/dashboard", headers=headers)
-    assert resp.status_code == 403, resp.text
-
-
 async def test_admin_dashboard_has_no_personal_layer(
     client: AsyncClient, make_user: MakeUser, session: AsyncSession
 ) -> None:
