@@ -18,6 +18,7 @@ from app.models.journal import (
 )
 from app.models.kb import KbCategory, KbComment, KbItem, KbItemMedia, KbItemPlan
 from app.models.media import MediaAsset
+from app.models.membership import ExpeditionAdmin, Membership, Participant
 from app.models.message import Message, MessageAttachment, MessageRef, PinnedMessage
 from app.models.notification import Notification
 from app.models.plan import Plan
@@ -64,6 +65,9 @@ __all__ = [
     "IntakeApplication",
     "IntakeStage",
     "ExpeditionLock",
+    "Membership",
+    "ExpeditionAdmin",
+    "Participant",
     "Plan",
     "Playlist",
     "PlaylistTrack",
