@@ -112,7 +112,7 @@ async def test_library_filters_by_intake_type_and_search(
     assert other["id"] not in q_ids
 
 
-async def test_republish_rejects_pair_and_stream_and_cross_tasks(
+async def test_republish_rejects_pair_tasks(
     client: AsyncClient, make_user: MakeUser
 ) -> None:
     admin = await make_user(role="admin")
@@ -131,19 +131,21 @@ async def test_republish_rejects_pair_and_stream_and_cross_tasks(
     )
     assert resp.status_code == 400
 
-    stream = await _create_task(
-        client,
-        admin_h,
-        type="stream",
-        title="Поток",
-        participant_ids=[a.id, b.id],
+
+async def test_stream_task_type_and_route_are_removed(
+    client: AsyncClient, make_user: MakeUser
+) -> None:
+    admin_h = await _headers(client, await make_user(role="admin"))
+    response = await client.post(
+        "/api/tasks", headers=admin_h, json={"type": "stream", "title": "Поток"}
     )
-    resp = await client.post(
-        f"/api/admin/tasks/{stream['id']}/republish",
-        headers=admin_h,
-        json={"intake_id": target_intake["id"]},
-    )
-    assert resp.status_code == 400
+    assert response.status_code == 422
+    task = await _create_task(client, admin_h, type="common", title="Обычная")
+    path = f"/api/tasks/{task['id']}"
+    response = await client.get(path, headers=admin_h)
+    assert response.status_code == 200
+    assert "stream" not in response.json()
+    assert (await client.get(f"{path}/stream", headers=admin_h)).status_code == 404
 
 
 async def test_republish_clones_without_assignments_and_lets_prior_submitter_redo(

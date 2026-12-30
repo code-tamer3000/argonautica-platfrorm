@@ -17,7 +17,6 @@ class RoomReadData:
     peer_id: int | None = None
     peer: User | None = None
     dm_write_locked: bool = False
-    stream_node: tuple[int, int] | None = None
 
 
 def build_room_out(
@@ -42,6 +41,4 @@ def build_room_out(
         if data.peer is not None and viewer is not None:
             item.peer_intake_id = data.peer.intake_id
             item.peer_is_intake_navigator = is_intake_navigator(viewer, data.peer)
-    if data.stream_node is not None:
-        item.stream_node_id, item.stream_task_id = data.stream_node
     return item

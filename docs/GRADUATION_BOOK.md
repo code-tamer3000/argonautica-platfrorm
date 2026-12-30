@@ -18,8 +18,8 @@
 ## Что читают скрипты
 
 `users` (+`plans`), `messages` личной комнаты дневника, `message_attachments` +
-`media_assets`, `task_assignments` + `task_submissions` + `tasks`, `task_stream_texts`,
-`expedition_locks`.
+`media_assets`, `task_assignments` + `task_submissions` + `tasks`, `expedition_locks`.
+Скрипты книги первого набора дополнительно читают `task_stream_texts` из архивной БД.
 
 **Каюта (`cabin_entries`) не читается и не должна** — это приватный психологический
 дневник ([CABIN.md](CABIN.md)). Любой новый запрос в скриптах — проверять на это.
@@ -78,7 +78,7 @@ python3 render2.py --user <username> --html-only   # только HTML для о
   (ручная сверка по тексту; неоднозначные случаи намеренно не резолвятся).
 - `task_submissions` хранит историю — актуальна последняя строка на `assignment_id`.
   Колонка `body`.
-- Турнир-«поток» хранится в `task_stream_texts`, не в `task_submissions` ([TASKS.md](TASKS.md)).
+- Для книги первого набора тексты турнира берутся из `task_stream_texts`. После ARG-196 скрипты первого набора запускаются на архивной копии БД до удаления турнира. См. [порядок выкладки](TASKS.md#удаление-заданий-поток-arg-196).
 
 ## Известные ограничения (на момент ARG-181)
 

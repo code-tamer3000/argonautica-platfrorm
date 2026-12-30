@@ -29,9 +29,8 @@ async def clone_task(
     """Клонировать задачу для другого потока («База заданий», переиздание).
 
     Всегда создаёт `common`-задачу (адресатов прошлого потока не переносим —
-    у common-типа их и не было явно, а individual/pair/stream переиздаются
-    только вручную через «Создать на основе», см. docs/TASKS.md — их сетка/пары
-    строятся от конкретных выбранных участников). Копирует текст, привязку к
+    у common-типа их и не было явно, а individual/pair переиздаются
+    вручную через «Создать на основе», с новым списком адресатов). Копирует текст, привязку к
     KB, флаг sets_display_name и медиа условия (те же media_asset_id — доступ к
     медиа гейтится по задаче, а не по владельцу ассета, переливать файлы не
     нужно). НЕ копирует task_assignments/submissions/comments — ради этого клон
@@ -119,7 +118,8 @@ async def republish_task(
     if source.type not in ("individual", "common") or source.pair_id is not None:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            "Pair/stream tasks and cross-tasks cannot be republished; use «Создать на основе»",
+            "Only common and standalone individual tasks can be republished. "
+            "Use «Создать на основе».",
         )
     if await session.get(Intake, body.intake_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Intake not found")

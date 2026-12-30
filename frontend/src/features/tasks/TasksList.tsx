@@ -250,7 +250,7 @@ export function TasksList() {
   const mainItems = deadlineItems.filter((t) => t.pair_id == null)
   const commonItems = mainItems.filter((t) => t.type === 'common' || t.type === 'structure')
   const individualItems = mainItems.filter((t) => t.type === 'individual')
-  const groupItems = mainItems.filter((t) => t.type === 'pair' || t.type === 'stream')
+  const pairItems = mainItems.filter((t) => t.type === 'pair')
 
   // Фильтр общих задач по тарифам (только вкладка «Общие»). Все тарифы отмечены
   // по умолчанию; задача без ограничений (plan_ids пуст) видна всегда.
@@ -293,10 +293,6 @@ export function TasksList() {
       toast('Добавьте хотя бы одну пару', 'error')
       return
     }
-    if (values.type === 'stream' && values.participant_ids.length < 2) {
-      toast('В потоке должно быть минимум два участника', 'error')
-      return
-    }
     createTask.mutate(
       {
         type: values.type,
@@ -312,7 +308,6 @@ export function TasksList() {
           values.type === 'pair'
             ? values.pairs.map(([a, b]) => ({ user_ids: [a, b] as [number, number] }))
             : undefined,
-        participant_ids: values.type === 'stream' ? values.participant_ids : undefined,
         media_asset_ids: values.media.map((m) => m.id),
         playlist_id: values.playlist?.id ?? null,
         intake_id: (values.type === 'common' || values.type === 'structure') ? values.intake_id : undefined,
@@ -438,8 +433,8 @@ export function TasksList() {
               onDelete={setDeleteTaskId}
             />
             <CollapsibleSection
-              title="Парные и потоки"
-              tasks={groupItems}
+              title="Парные"
+              tasks={pairItems}
               onEdit={setEditTask}
               onDelete={setDeleteTaskId}
             />

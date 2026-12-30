@@ -401,7 +401,7 @@ erDiagram
 
 ### 2.5. Задачи — выдача и сдача
 
-Четыре типа (`common`, `individual`, `pair`, `stream`). Общая часть — назначение,
+Четыре типа (`common`, `individual`, `pair`, `structure`). Общая часть — назначение,
 сдача (история версий), ревью. Дедлайн синхронизируется в календарь, у отдельного
 назначения может быть свой `deadline_at`, переопределяющий дедлайн задачи. У
 `common`-задачи видимость неявная, поэтому она фильтруется потоком и тарифом
@@ -412,7 +412,7 @@ erDiagram
 erDiagram
     tasks {
         bigint id PK
-        text type "common, individual, pair, stream"
+        text type "common, individual, pair, structure"
         text title
         bigint kb_item_id FK "необязательная привязка к материалу"
         bigint pair_id FK "только у перекрёстной задачи пары"
@@ -486,82 +486,6 @@ erDiagram
     tasks }o..o| kb_items : "внешняя"
     task_assignments }o..|| users : "исполнитель"
     task_pair_members }o..|| users : "участник"
-```
-
-### 2.6. Задачи — поток (турнирная сетка)
-
-`stream`-задача: участники пишут личный текст, объединяются в подгруппы по раундам,
-согласовывают одну фразу голосованием и поднимают её вверх по дереву. Прогресс не
-хранится — он выводится из данных. `phrase_option_id` на узле — ссылка на победивший
-вариант, `position` — только раскладка сетки на экране. См. [TASKS.md](TASKS.md).
-
-```mermaid
-erDiagram
-    task_streams {
-        bigint id PK
-        bigint task_id FK "UNIQUE, 1 к 1 с задачей"
-        int depth "число раундов слияния"
-        timestamptz deleted_at
-    }
-    task_stream_nodes {
-        bigint id PK
-        bigint task_id FK
-        int round "1 = пары, depth = корень"
-        int position "раскладка узла в сетке"
-        bigint parent_id FK "NULL у корня"
-        text side "left или right, только раскладка"
-        bigint room_id FK "комната обсуждения подгруппы"
-        text phrase "согласованная фраза, NULL пока нет"
-        bigint phrase_option_id FK "какой вариант победил"
-        timestamptz approved_at
-        bigint approved_by FK "NULL = единогласно"
-    }
-    task_stream_node_members {
-        bigint id PK
-        bigint node_id FK
-        bigint task_id FK "денормализовано, на нём висит видимость"
-        bigint user_id FK
-    }
-    task_stream_texts {
-        bigint id PK
-        bigint task_id FK
-        bigint user_id FK
-        int version "0 = исходный, depth = финальный"
-        text body
-    }
-    task_stream_options {
-        bigint id PK
-        bigint node_id FK
-        bigint author_id FK
-        text text "вариант фразы"
-        timestamptz deleted_at
-    }
-    task_stream_votes {
-        bigint id PK
-        bigint node_id FK
-        bigint option_id FK
-        bigint user_id FK
-    }
-    tasks {
-        bigint id PK
-    }
-    rooms {
-        bigint id PK
-    }
-    users {
-        bigint id PK
-    }
-
-    tasks ||--|| task_streams : "конфиг потока"
-    tasks ||--o{ task_stream_nodes : "узлы сетки"
-    task_stream_nodes ||--o{ task_stream_nodes : "дерево, parent_id"
-    task_stream_nodes ||--o{ task_stream_node_members : "состав подгруппы"
-    task_stream_nodes ||--o{ task_stream_options : "варианты фразы"
-    task_stream_options ||--o{ task_stream_votes : "голоса"
-    tasks ||--o{ task_stream_texts : "личные тексты по версиям"
-    task_stream_nodes }o..o| rooms : "комната обсуждения"
-    task_stream_node_members }o..|| users : "участник"
-    task_stream_votes }o..|| users : "голосующий"
 ```
 
 ### 2.7. Динамика (журнал)
