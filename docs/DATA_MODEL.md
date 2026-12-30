@@ -862,3 +862,26 @@ membership backfill accepts `is_navigator: true` on approved admin entries and
 the explicitly listed grants, including for previously populated profiles.
 Run the backfill with the approved map during migration preparation. Live grant
 changes after activation go through domain workflows.
+
+### Target domain tables (ARG-232)
+
+The expansion creates the target tables for the 11 domains alongside the
+legacy tables. The migration SQL is grouped by schema under
+`backend/alembic/sql/arg232_domain_tables`. It includes new identities,
+expeditions, scoped plans, memberships, diaries, journal entries and the other
+mapped domain tables. Account, message, file and other preserved identifiers
+can be inserted explicitly into the new identity columns during data transfer.
+Each target table has its own sequence where applicable.
+
+The only foreign keys from these schemas to `public` are the transitional
+account and intake anchors on memberships, global assignments and session
+contexts. They support the existing expansion backfills. Their replacement
+requires the corresponding target account and expedition rows to exist first.
+New target foreign keys are deferrable where import order can involve cycles.
+Scoped child rows use composite constraints for the owning expedition where
+that relationship is defined by the contract.
+
+This revision applies DDL. Data mapping, the validation of ambiguous legacy
+rows, sequence synchronization after copying explicit IDs, and request
+routing are handled by the domain backfills and cutover. The legacy tables
+and their deployment contract remain available during that work.
