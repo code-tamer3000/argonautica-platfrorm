@@ -795,3 +795,93 @@ FK indexes are declared in the migrations, not on the model columns):
 Rule: **NEVER** include drops/recreates of these four indexes in a migration.
 After `make migration`, delete those lines from the generated file before committing;
 keep only the real changes. (Migrations are expand/contract only — see CLAUDE.md.)
+
+### PostgreSQL domain schemas (ARG-235)
+
+The preparation revision creates 11 empty schemas in the same database:
+`identity`, `expeditions`, `commerce`, `tasks`, `journal`, `knowledge`,
+`communications`, `personal`, `media`, `club` and `platform`.
+Existing tables and the connection search path stay in place during this step.
+Alembic uses the single `public.alembic_version` table in online and offline mode.
+The migration role needs database-level CREATE and owns the new schemas.
+
+New SQLAlchemy tables declare their schema in the shared metadata. References to
+new tables use schema-qualified targets such as `identity.users.id` once the
+target exists. While a target still lives in `public`, keep its legacy metadata
+key and qualify its schema explicitly in migration operations and direct SQL.
+
+Autogenerate reflects the default schema and any schemas declared by the models.
+It compares only registered tables, which keeps manual archives and unmanaged
+objects out of generated operations. Write and review table renames and drops
+explicitly. A downgrade of the preparation revision uses PostgreSQL's restrictive
+schema drop, which fails if any of the namespaces still contains objects.
+
+### Expedition membership expansion (ARG-236)
+
+`expeditions.memberships` has a stable ID and a unique pair of account and
+expedition IDs. During expansion the foreign keys use `public.users` and
+`public.intakes`. `expeditions.admins` and `expeditions.participants` use the
+membership ID as their primary key, allowing both profiles on the same
+membership. A participant's nullable enrollment time comes from a confirmed
+application when available. Legacy authorization continues to run against its
+existing sources.
+
+After applying the migration, the operator can populate the tables in a
+controlled migration environment with
+`python -m scripts.backfill_memberships --manifest /path/to/approved-profiles.json`
+from the backend environment. The JSON array contains entries such as
+`{"user_id": 100, "expedition_id": 10, "profile": "admin", "is_active": true}`.
+Use the reviewed account and expedition IDs for the target database. The approved
+historical participations and local admin assignments are tracked in Linear.
+
+The backfill uses current participant enrollments, confirmed applications with
+both IDs, and the reviewed map. It marks new memberships active for current
+participants or when explicitly approved. Historical profiles remain available
+as records for later migration. Legacy admin role alone does not create a
+profile. The transaction inserts missing memberships and profiles, preserves
+existing IDs on reruns, and leaves global admin assignments to ARG-237.
+
+### Global administrators (ARG-237)
+
+`identity.platform_admins` stores a single global assignment per account.
+During expansion, its primary key and foreign key use `public.users.id`.
+The assignment is independent of every expedition membership and profile.
+
+To populate assignments on an approved migration copy, run
+`python -m scripts.backfill_platform_admins --user-id ID --user-id ID`
+with the confirmed account IDs for that database. The backfill adds missing
+assignments in one transaction. Existing application guards continue to use
+the legacy authorization sources until the corresponding access changes.
+
+### Scoped navigator and Cabin review grants (ARG-261)
+
+`expeditions.admins.is_navigator` and
+`expeditions.memberships.can_view_cabin_entries` default to false. The
+membership backfill accepts `is_navigator: true` on approved admin entries and
+`can_view_cabin_entries: true` on approved participant entries. This adds only
+the explicitly listed grants, including for previously populated profiles.
+Run the backfill with the approved map during migration preparation. Live grant
+changes after activation go through domain workflows.
+
+### Target domain tables (ARG-232)
+
+The expansion creates the target tables for the 11 domains alongside the
+legacy tables. The migration SQL is grouped by schema under
+`backend/alembic/sql/arg232_domain_tables`. It includes new identities,
+expeditions, scoped plans, memberships, diaries, journal entries and the other
+mapped domain tables. Account, message, file and other preserved identifiers
+can be inserted explicitly into the new identity columns during data transfer.
+Each target table has its own sequence where applicable.
+
+The only foreign keys from these schemas to `public` are the transitional
+account and intake anchors on memberships, global assignments and session
+contexts. They support the existing expansion backfills. Their replacement
+requires the corresponding target account and expedition rows to exist first.
+New target foreign keys are deferrable where import order can involve cycles.
+Scoped child rows use composite constraints for the owning expedition where
+that relationship is defined by the contract.
+
+This revision applies DDL. Data mapping, the validation of ambiguous legacy
+rows, sequence synchronization after copying explicit IDs, and request
+routing are handled by the domain backfills and cutover. The legacy tables
+and their deployment contract remain available during that work.

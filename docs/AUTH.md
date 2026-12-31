@@ -49,6 +49,45 @@
     specifically on the cheapest tariff **from a paid one** additionally starts
     Междумирье — a 5-day grace period, see [LIMBO.md](LIMBO.md).
 
+## Expedition capabilities (ARG-261)
+
+`app.services.expedition_access.get_expedition_capabilities` reads current
+assignments for an authenticated account and an existing expedition.
+Callers pass the expedition resolved from the target object, or validate the
+requested expedition when the operation has no existing object. An absent
+or unknown expedition returns no capabilities.
+
+- Global administrators can administer every existing expedition. A global
+  assignment does not imply a participant profile or navigator assignment.
+- An active membership grants access to its expedition. An admin profile
+  under that membership grants administration in the same expedition.
+  Navigator status lives on that admin profile.
+- Delegated Cabin review requires a current participant profile and a
+  review grant on its membership. It grants read-only review in that scope.
+  Domain callers still constrain queries to objects in the same expedition.
+
+The resolver reads the assignments from PostgreSQL on each call. Existing
+HTTP, session and WebSocket entry points adopt it in their respective tasks.
+
+## Participation session (ARG-262)
+
+`identity.expedition_sessions` stores the selected expedition and revision for
+each authenticated sid. Initial selection checks the old session choice and
+the account preference against current capabilities. Legacy values of `0`
+and `NULL` do not select a concrete expedition. The account preference is used
+only when initializing a session; switching one sid does not switch another.
+
+Scoped writes call `require_participation_context` with the signed-in account,
+sid, client revision and expedition resolved from the object. The shared
+session lock is held through the caller's transaction and serializes the write
+with an exclusive switch. The server reads live capabilities; the stored
+snapshot only detects a changed authorization state. A stale revision or
+changed capability set requires reloading the context. Reloading clears an
+inaccessible selection and rotates the revision.
+
+The legacy selector continues to read and write `public.expedition_sessions`.
+The HTTP endpoints and client adopt the new context in subsequent changes.
+
 ## JWT flow
 
 - **Access token** — short-lived, stateless, sent as `Authorization: Bearer <token>`.

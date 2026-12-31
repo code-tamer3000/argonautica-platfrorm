@@ -58,5 +58,8 @@ jobs:
       # Поднять и дождаться сервисов, накатить схему (conftest требует применённых
       # миграций), затем прогнать тесты — всё через санкционированные make-цели.
       - run: make up-test
-      - run: make migrate-test
+      - name: Install legacy schema from scratch
+        run: make migrate-test TEST_MIGRATION_TARGET=b196ca0d7e42
+      - name: Upgrade legacy schema to head
+        run: make migrate-test
       - run: make test

@@ -75,8 +75,9 @@ down-test: _ci-only
 	$(DCT) down -v
 
 # --- migrations (in the api container) ---
+TEST_MIGRATION_TARGET ?= head
 migrate-test: _ci-only
-	$(DCT) run --rm api alembic upgrade head
+	$(DCT) run --rm api alembic upgrade "$(TEST_MIGRATION_TARGET)"
 
 migration:
 	@test -n "$(m)" || { echo 'usage: make migration m="<name>"'; exit 1; }
