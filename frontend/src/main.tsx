@@ -6,7 +6,6 @@ import { App } from './App'
 import { AuthProvider } from './features/auth/AuthContext'
 import { initClientRum } from './lib/metrics'
 import { setupViewport } from './lib/viewport'
-import { persistQueryCache, restoreQueryCache } from './lib/queryPersist'
 import { applyThemeAtBoot } from './stores/theme'
 import './styles/tokens.css'
 import './styles/global.css'
@@ -53,24 +52,14 @@ const queryClient = new QueryClient({
 const root = document.getElementById('root')
 if (!root) throw new Error('#root not found')
 
-// Бутстрап: сперва восстанавливаем кэш из IndexedDB (мгновенный первый рендер из
-// прошлого визита), затем монтируем приложение и включаем фоновый persist. Чтение
-// IndexedDB — считаные миллисекунды; если оно упадёт, рендерим как обычно.
-async function boot() {
-  await restoreQueryCache(queryClient).catch(() => {})
-  persistQueryCache(queryClient)
-
-  createRoot(root!).render(
-    <StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
-          <AuthProvider>
-            <App />
-          </AuthProvider>
-        </BrowserRouter>
-      </QueryClientProvider>
-    </StrictMode>,
-  )
-}
-
-void boot()
+createRoot(root).render(
+  <StrictMode>
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </BrowserRouter>
+    </QueryClientProvider>
+  </StrictMode>,
+)

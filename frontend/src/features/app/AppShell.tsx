@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ExpeditionGate, ExpeditionSelect } from './ExpeditionSelect'
+import { ExpeditionGate, ExpeditionSelect, useParticipation } from './ExpeditionSelect'
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useRooms } from '../../api/rooms'
@@ -24,9 +24,61 @@ import styles from './appshell.module.css'
 
 export function AppShell() {
   const { user } = useAuth()
-  return user?.role === 'admin'
-    ? <ExpeditionGate key={user.id}><Shell /></ExpeditionGate>
-    : <Shell />
+  if (!user) return null
+  return (
+    <ExpeditionGate key={user.id} accountId={user.id}>
+      <ParticipationShell />
+    </ExpeditionGate>
+  )
+}
+
+function Header({ notifications = false }: { notifications?: boolean }) {
+  return (
+    <header className={styles.topbar}>
+      <span className={styles.brand}>
+        <span className={styles.brandLine}>
+          <img className={styles.brandMark} src="/media/monogram.png" alt="" aria-hidden />
+          <span className={styles.wordmark}>Аргонавтика</span>
+          <span className={styles.brandStar} aria-hidden><StarSpark size={16} variant="icon" /></span>
+        </span>
+        <ExpeditionSelect header />
+      </span>
+      <div className={styles.headerActions}>
+        {notifications && <NotificationBell />}
+        <ProfileMenu />
+      </div>
+    </header>
+  )
+}
+
+function ParticipationShell() {
+  const { user } = useAuth()
+  const { state, busy, retry } = useParticipation()
+  const capabilities = state.status === 'ready' ? state.data.participation.capabilities : undefined
+  const expeditionId = capabilities?.expedition_id
+  // The domain screens still use the legacy admin filter or the participant's
+  // home intake. Mount them only when their scope matches the selected role.
+  const canOpenSections = expeditionId != null && (user?.role === 'admin'
+    ? capabilities?.can_administer && state.status === 'ready' && !!state.data.legacy_revision
+    : capabilities?.is_participant && expeditionId === user?.intake_id)
+
+  if (canOpenSections && !busy) return <Shell />
+
+  return (
+    <div className={`col ${styles.shell}`}>
+      <Header />
+      <ConnectionBanner />
+      <main className={`center grow ${styles.content}`}>
+        {state.status === 'error' && (
+          <button type="button" onClick={retry}>Повторить загрузку экспедиций</button>
+        )}
+        {!busy && state.status === 'ready' && expeditionId != null && (
+          <p>Разделы для этого участия пока недоступны.</p>
+        )}
+        <Toasts />
+      </main>
+    </div>
+  )
 }
 
 function Shell() {
@@ -137,20 +189,7 @@ function Shell() {
 
   return (
     <div className={`col ${styles.shell}`}>
-      <header className={styles.topbar}>
-        <span className={styles.brand}>
-          <span className={styles.brandLine}>
-            <img className={styles.brandMark} src="/media/monogram.png" alt="" aria-hidden />
-            <span className={styles.wordmark}>Аргонавтика</span>
-            <span className={styles.brandStar} aria-hidden><StarSpark size={16} variant="icon" /></span>
-          </span>
-          {accessCtx.isAdmin && <ExpeditionSelect header />}
-        </span>
-        <div className={styles.headerActions}>
-          <NotificationBell />
-          <ProfileMenu />
-        </div>
-      </header>
+      <Header notifications />
       <ConnectionBanner />
       <div className={styles.body}>
         <nav ref={navRef} className={styles.sidenav}>

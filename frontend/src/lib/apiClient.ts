@@ -2,6 +2,9 @@
 import { clearTokens, getAccessToken, getRefreshToken, setTokens } from './tokens'
 import type { TokenPair } from './types'
 
+export const EXPEDITION_CONTEXT_CHANGED = 'expedition-context-changed'
+const LEGACY_STALE_CONTEXT = 'Экспедиция изменилась. Откройте раздел заново.'
+
 export let expeditionRevision: string | null = null
 
 export function setExpeditionRevision(revision: string | null) {
@@ -118,7 +121,9 @@ export async function api<T>(path: string, init: RequestInit = {}, opts: ApiOpti
   const auth = opts.auth ?? true
   if (auth && expeditionRevision) {
     const headers = new Headers(init.headers)
-    headers.set('X-Expedition-Revision', expeditionRevision)
+    if (!headers.has('X-Expedition-Revision')) {
+      headers.set('X-Expedition-Revision', expeditionRevision)
+    }
     init = { ...init, headers }
   }
   let res = await rawRequest(path, init, auth)
@@ -141,6 +146,9 @@ export async function api<T>(path: string, init: RequestInit = {}, opts: ApiOpti
       body && typeof body === 'object' && 'detail' in body
         ? (body as { detail: unknown }).detail
         : res.statusText
+    if (res.status === 409 && detail === LEGACY_STALE_CONTEXT) {
+      window.dispatchEvent(new Event(EXPEDITION_CONTEXT_CHANGED))
+    }
     throw new ApiError(res.status, typeof detail === 'string' ? detail : JSON.stringify(detail))
   }
 

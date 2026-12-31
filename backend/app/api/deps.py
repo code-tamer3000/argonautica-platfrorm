@@ -30,7 +30,7 @@ _CREDENTIALS_ERROR = HTTPException(
 )
 
 
-async def get_current_user(
+async def get_authenticated_user(
     request: Request,
     creds: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -52,7 +52,17 @@ async def get_current_user(
         raise _CREDENTIALS_ERROR
     # С этого момента запрос опознан — лог наблюдаемости сможет назвать пользователя.
     sid = payload.get("sid")
-    request.state.expedition_sid = sid
+    request.state.expedition_sid = sid if isinstance(sid, str) else None
+    set_current_user_id(user.id)
+    return user
+
+
+async def get_current_user(
+    request: Request,
+    user: Annotated[User, Depends(get_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> User:
+    sid = request.state.expedition_sid
     if user.role == "admin" and sid:
         # Hold a shared lock through commit. A switch takes an exclusive lock and
         # therefore cannot overtake an already accepted mutation.
@@ -69,8 +79,14 @@ async def get_current_user(
             revision = request.headers.get("X-Expedition-Revision")
             if write and revision != context.revision:
                 raise HTTPException(409, "Экспедиция изменилась. Откройте раздел заново.")
-    set_current_user_id(user.id)
     return user
+
+
+def require_active_account(user: User) -> None:
+    if user.must_change_password:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Password change required")
+    if user.survey_required:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Survey required")
 
 
 async def get_current_active_user(
@@ -88,16 +104,7 @@ async def get_current_active_user(
     следующего запроса (тот же приём, что и у 28-дневного окна Динамики). Дешёво
     для всех, у кого `limbo_deadline_at IS NULL` — один сравнение колонки.
     """
-    if user.must_change_password:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Password change required",
-        )
-    if user.survey_required:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Survey required",
-        )
+    require_active_account(user)
     await resolve_limbo(session, user)
     return user
 

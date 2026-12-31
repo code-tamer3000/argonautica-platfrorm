@@ -1,5 +1,6 @@
 import { Navigate, Outlet } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { useParticipation } from './ExpeditionSelect'
 
 /**
  * Единая точка входа для правил доступа к разделам приложения. Раньше было три
@@ -24,11 +25,15 @@ export interface AccessContext {
 
 export function useAccessContext(): AccessContext {
   const { user } = useAuth()
+  const { state } = useParticipation()
+  const capabilities = state.status === 'ready' ? state.data.participation.capabilities : undefined
+  const isAdmin = user?.role === 'admin' && !!capabilities?.can_administer
   return {
-    canCabin: (!!user?.can_access_cabin || !!user?.can_view_cabin_entries || user?.role === 'admin'),
-    isAdmin: user?.role === 'admin',
+    canCabin: isAdmin || !!user?.can_access_cabin ||
+      (!!user?.can_view_cabin_entries && !!capabilities?.can_review_cabin),
+    isAdmin,
     canRoster: !user?.is_cheap_tariff,
-    canTorch: user?.role === 'admin' || (!!user?.graduated_at && !user.intake_torch_hidden),
+    canTorch: isAdmin || (!!user?.graduated_at && !user.intake_torch_hidden),
   }
 }
 
