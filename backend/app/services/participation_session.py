@@ -58,7 +58,7 @@ async def _initial_capabilities(
     if legacy is not None and legacy[0] != user.id:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session unavailable.")
     old_choice = legacy[1] if legacy is not None else None
-    for expedition_id in dict.fromkeys((old_choice, user.last_expedition_id)):
+    for expedition_id in dict.fromkeys((old_choice, user.last_expedition_id, user.intake_id)):
         if expedition_id is None or expedition_id <= 0:
             continue
         capabilities = await get_expedition_capabilities(
@@ -106,6 +106,34 @@ async def get_participation_context(
     return context
 
 
+async def sync_legacy_participation(
+    session: AsyncSession, *, user: User, sid: str, expedition_id: int | None
+) -> str | None:
+    """Keep the legacy admin filters and stale-write guard aligned with a concrete choice."""
+    if user.role != "admin" or expedition_id is None:
+        return None
+
+    # Lock the new participation row before the legacy row. Legacy writers take
+    # their session lock before writing the user preference.
+    await session.execute(
+        insert(ExpeditionSession)
+        .values(sid=sid, user_id=user.id, intake_id=expedition_id, revision=str(uuid4()))
+        .on_conflict_do_nothing(index_elements=["sid"])
+    )
+    row = await session.scalar(
+        select(ExpeditionSession)
+        .where(ExpeditionSession.sid == sid, ExpeditionSession.user_id == user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session unavailable.")
+    if row.intake_id != expedition_id:
+        row.intake_id = expedition_id
+        row.revision = str(uuid4())
+    return row.revision
+
+
 async def switch_participation(
     session: AsyncSession,
     *,
@@ -126,6 +154,7 @@ async def switch_participation(
     if not target.can_access_expedition:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Expedition unavailable.")
     context = _apply_context(row, target)
+    await sync_legacy_participation(session, user=user, sid=sid, expedition_id=expedition_id)
     user.last_expedition_id = expedition_id
     await session.flush()
     return context

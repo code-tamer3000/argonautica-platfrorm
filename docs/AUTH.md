@@ -73,8 +73,8 @@ HTTP, session and WebSocket entry points adopt it in their respective tasks.
 
 `identity.expedition_sessions` stores the selected expedition and revision for
 each authenticated sid. Initial selection checks the old session choice and
-the account preference against current capabilities. Legacy values of `0`
-and `NULL` do not select a concrete expedition. The account preference is used
+the account preference against current capabilities, then checks the account's
+home intake. Any of these choices requires current access. The account preference is used
 only when initializing a session; switching one sid does not switch another.
 
 Scoped writes call `require_participation_context` with the signed-in account,
@@ -85,11 +85,11 @@ snapshot only detects a changed authorization state. A stale revision or
 changed capability set requires reloading the context. Reloading clears an
 inaccessible selection and rotates the revision.
 
-The legacy selector continues to read and write `public.expedition_sessions`.
-The participation API uses the signed token's account ID and sid. On initial
-read it can reuse an accessible legacy selection. The two selectors keep
-separate session rows and revisions and share the account preference for
-future sessions.
+The participation API uses the signed token's account ID and sid. For a legacy
+admin with a concrete choice, the participation list and switch synchronize
+`public.expedition_sessions` for the older domain routes and WebSocket. A change
+to the legacy intake rotates its own revision so a form opened before the
+switch is rejected. The legacy selector continues to serve existing clients.
 
 `GET /api/auth/participations` returns `available_participations` (stream ID,
 name and dates, newest first) and `participation` (the current `revision` and
@@ -104,6 +104,17 @@ current revision in `X-Expedition-Revision`. It returns the updated
 `participation` object. An unavailable stream returns 403. On 409, reload
 `GET /api/auth/participations` to obtain the current selection and revision.
 Both participation endpoints require an active account and a token with sid.
+The list also returns `legacy_revision` for a signed-in legacy admin with a
+concrete choice. The switch uses the participation revision, and older
+domain calls and WebSocket use the legacy revision.
+
+The header uses the list and switch API. A successful switch reloads the
+application in the new context and signals tabs on the same session. A
+conflict reloads the context as well. The query cache is restored after the
+context is known and scoped by account, expedition and revision. Until the
+domain routes migrate, the shell mounts legacy sections only for a matching
+admin or home-intake participant context. Other selected participations still
+appear in the selector.
 
 ## JWT flow
 

@@ -57,6 +57,7 @@ async def test_participation_list_switch_and_me(
     assert first["capabilities"]["expedition_id"] == first_id
     assert first["capabilities"]["can_administer"]
     assert first["capabilities"]["is_navigator"]
+    assert data["legacy_revision"] == legacy.json()["revision"]
     assert (await client.get(PARTICIPATIONS, headers=other_viewer)).json()[
         "participation"
     ]["capabilities"]["expedition_id"] == first_id
@@ -98,7 +99,17 @@ async def test_participation_list_switch_and_me(
     assert me["intake_id"] == first_id
     assert me["is_navigator"]
     legacy_after = await client.get("/api/admin/expedition-context", headers=viewer)
-    assert legacy_after.status_code == 200 and legacy_after.json() == legacy.json()
+    assert legacy_after.status_code == 200, legacy_after.text
+    assert legacy_after.json()["intake_id"] == second.id
+    assert legacy_after.json()["revision"] != legacy.json()["revision"]
+    stale_legacy = await client.put(
+        "/api/admin/expedition-context",
+        headers={**viewer, "X-Expedition-Revision": legacy.json()["revision"]},
+        json={"intake_id": first_id},
+    )
+    assert stale_legacy.status_code == 409
+    listed_after = (await client.get(PARTICIPATIONS, headers=viewer)).json()
+    assert listed_after["legacy_revision"] == legacy_after.json()["revision"]
     other_context = (await client.get(PARTICIPATIONS, headers=other_viewer)).json()["participation"]
     assert other_context["capabilities"]["expedition_id"] == first_id
 
@@ -119,6 +130,7 @@ async def test_platform_admin_can_select_without_membership(
     client: AsyncClient, session: AsyncSession, make_user: MakeUser
 ) -> None:
     user = await make_user()
+    other = await get_or_create_intake(session, date.today() - timedelta(days=95))
     session.add(PlatformAdmin(user_id=user.id))
     await session.commit()
     viewer = auth_headers((await login(client, user.username, "initpass123"))["access_token"])
@@ -126,17 +138,19 @@ async def test_platform_admin_can_select_without_membership(
     listed = await client.get(PARTICIPATIONS, headers=viewer)
     assert listed.status_code == 200, listed.text
     assert user.intake_id in {row["id"] for row in listed.json()["available_participations"]}
-    assert listed.json()["participation"]["capabilities"]["expedition_id"] is None
+    assert listed.json()["participation"]["capabilities"]["expedition_id"] == user.intake_id
+    assert listed.json()["legacy_revision"] is None
     revision = listed.json()["participation"]["revision"]
     switched = await client.put(
         SWITCH,
         headers={**viewer, "X-Expedition-Revision": revision},
-        json={"expedition_id": user.intake_id},
+        json={"expedition_id": other.id},
     )
     assert switched.status_code == 200, switched.text
     caps = switched.json()["capabilities"]
     assert caps["is_platform_admin"] and caps["can_administer"]
     assert caps["membership_id"] is None
+    assert caps["expedition_id"] == other.id
 
 
 async def test_participation_requires_a_signed_session_and_respects_account_gate(

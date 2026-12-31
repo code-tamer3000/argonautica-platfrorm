@@ -71,6 +71,10 @@ class ParticipationsOut(BaseModel):
     participation: ParticipationContextOut
 
 
+class ParticipationListOut(ParticipationsOut):
+    legacy_revision: str | None
+
+
 class ParticipationSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

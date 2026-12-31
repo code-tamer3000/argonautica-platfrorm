@@ -32,6 +32,7 @@ from app.schemas.auth import (
     LogoutRequest,
     MeOut,
     ParticipationContextOut,
+    ParticipationListOut,
     ParticipationSelection,
     ParticipationsOut,
     RecoveryLinkOut,
@@ -43,7 +44,11 @@ from app.services.auth import issue_token_pair, refresh_is_valid, revoke_refresh
 from app.services.expedition_access import list_accessible_expeditions
 from app.services.limbo import resolve_limbo
 from app.services.media import presign_asset_urls
-from app.services.participation_session import get_participation_context, switch_participation
+from app.services.participation_session import (
+    get_participation_context,
+    switch_participation,
+    sync_legacy_participation,
+)
 from app.services.ratelimit import client_ip, enforce_rate_limit
 from app.services.visibility import is_cheap_tariff
 
@@ -168,9 +173,18 @@ async def read_participations(
     request: Request,
     user: Annotated[User, Depends(get_authenticated_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> ParticipationsOut:
+) -> ParticipationListOut:
     require_active_account(user)
-    return await _participations(session, user, _participation_sid(request))
+    sid = _participation_sid(request)
+    data = await _participations(session, user, sid)
+    legacy_revision = await sync_legacy_participation(
+        session, user=user, sid=sid, expedition_id=data.participation.capabilities.expedition_id
+    )
+    return ParticipationListOut(
+        available_participations=data.available_participations,
+        participation=data.participation,
+        legacy_revision=legacy_revision,
+    )
 
 
 @router.put(

@@ -7,13 +7,8 @@
 // единственный источник — они в attachments лишь для быстрого показа, реальный
 // путь всё равно перезапросит. Токены/секреты в кэш Query не попадают.
 import type { QueryClient } from '@tanstack/react-query'
-import { expeditionRevision } from './apiClient'
 import { idbGet, idbSet, STORE_QUERYCACHE } from './idb'
 
-function cacheKey() {
-  // ARG-196: старый снимок мог содержать удалённые задания и комнаты.
-  return expeditionRevision ? `v2.expedition.${expeditionRevision}` : 'v2'
-}
 // Не поднимаем протухший кэш: если снимку больше суток — игнорируем.
 const MAX_AGE_MS = 24 * 60 * 60 * 1000
 
@@ -62,9 +57,11 @@ function shouldPersist(queryKey: readonly unknown[]): boolean {
   return typeof head === 'string' && PERSIST_KEYS.has(head)
 }
 
-// Восстановить кэш из IndexedDB ДО первого рендера (в main.tsx перед render).
-export async function restoreQueryCache(qc: QueryClient, active = () => true): Promise<void> {
-  const snap = await idbGet<Snapshot>(STORE_QUERYCACHE, cacheKey())
+// Восстанавливаем снимок после определения аккаунта и участия, до монтирования разделов.
+export async function restoreQueryCache(
+  qc: QueryClient, key: string, active: () => boolean,
+): Promise<void> {
+  const snap = await idbGet<Snapshot>(STORE_QUERYCACHE, key)
   if (!active() || !snap || Date.now() - snap.savedAt > MAX_AGE_MS) return
   for (const { key, state } of snap.queries) {
     if (!Array.isArray(key)) continue
@@ -92,15 +89,15 @@ export async function restoreQueryCache(qc: QueryClient, active = () => true): P
 // размонтировался и query собрал gc по gcTime) — из СТАРОГО снимка, а не
 // выбрасываем. Итог: снимок только растёт/обновляется по ключу, никогда не
 // мельчает между сессиями, пока сам не протухнет целиком (MAX_AGE_MS).
-export function persistQueryCache(qc: QueryClient): () => void {
+export function persistQueryCache(qc: QueryClient, key: string): () => void {
+  let active = true
   let timer: ReturnType<typeof setTimeout> | null = null
 
   const dump = async () => {
-    const key = cacheKey()
     const merged = new Map<string, { key: unknown; state: { data: unknown } }>()
 
     const prev = await idbGet<Snapshot>(STORE_QUERYCACHE, key)
-    if (key !== cacheKey()) return
+    if (!active) return
     if (prev && Date.now() - prev.savedAt <= MAX_AGE_MS) {
       for (const entry of prev.queries) {
         if (!Array.isArray(entry.key)) continue
@@ -123,6 +120,7 @@ export function persistQueryCache(qc: QueryClient): () => void {
   })
 
   return () => {
+    active = false
     if (timer) clearTimeout(timer)
     unsub()
   }
