@@ -169,6 +169,29 @@ Full CRUD under `require_admin`: `GET/POST /api/admin/plans`, `PATCH/DELETE
 /api/admin/plans/{id}`. Deleting a plan still referenced by `users.plan_id` or
 `intake_applications.plan_id` 409s — deactivate instead.
 
+### Scoped tariffs during expansion (ARG-239 / ARG-267)
+
+`commerce.plans.expedition_id` identifies the owning expedition. Imported plans keep
+`legacy_plan_id` as provenance. The unique index on `(expedition_id, legacy_plan_id)`
+maps legacy references to `commerce.plans.id` and supports expedition-scoped lists.
+Use both columns to translate a legacy ID. Keep imported rows available for mapping
+and deactivate them when they are withdrawn. New plans have a null `legacy_plan_id`.
+
+After the schema upgrade and membership backfill, run
+`python -m scripts.backfill_expedition_plans` from the backend in the controlled
+migration environment. The backfill copies missing expedition IDs from `public.intakes`
+and creates one copy of each legacy tariff per legacy expedition. The catalog was shared,
+so this includes inactive tariffs and tariffs without holders. Re-runs keep mapped IDs
+and existing target terms. Perform the initial cutover copy with legacy writers frozen.
+If a target was preloaded, reconcile intervening legacy changes before switching writers.
+
+An existing participant without a scoped tariff takes the current legacy tariff for
+the user's current participant expedition. Other participations use a tariff only
+when their confirmed applications agree on a single known legacy tariff. Unresolved
+profiles remain without a tariff and are counted in the output for reconciliation.
+The composite participant foreign key enforces the expedition scope. This backfill
+leaves legacy application rows and their price snapshots untouched.
+
 ## intake_stages / expedition_locks
 Круг Экспедиции — see [EXPEDITION.md](EXPEDITION.md) for the full contract.
 `intake_stages` — one intake's schedule (6 rows, one per `kind`); a stage's length is

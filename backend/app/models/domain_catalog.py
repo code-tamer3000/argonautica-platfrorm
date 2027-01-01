@@ -41,10 +41,12 @@ class ExpeditionPlan(Base):
     __tablename__ = "plans"
     __table_args__ = (
         UniqueConstraint("id", "expedition_id", name="uq_plans_expedition_scope"),
+        UniqueConstraint("expedition_id", "legacy_plan_id", name="uq_plans_expedition_legacy_plan"),
         {"schema": "commerce"},
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    legacy_plan_id: Mapped[int | None] = mapped_column(BigInteger)
     expedition_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("expeditions.expeditions.id", deferrable=True)
     )
