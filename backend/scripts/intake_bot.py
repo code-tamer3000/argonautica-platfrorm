@@ -55,9 +55,11 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.redis import redis_client
 from app.core.security import generate_one_time_password, hash_password
 from app.db.session import SessionLocal
+from app.models.domain_catalog import ExpeditionPlan
 from app.models.intake import Intake
 from app.models.intake_application import (
     KIND_NEW,
@@ -74,6 +76,7 @@ from app.models.intake_application import (
     STATUSES_ON_PAYMENT_CLOCK,
     IntakeApplication,
 )
+from app.models.membership import Membership, Participant
 from app.models.plan import Plan
 from app.models.task import Task, TaskAssignment
 from app.models.user import User
@@ -623,7 +626,17 @@ async def _returning_user(session: AsyncSession, tg_id: int) -> User | None:
     if user is None or user.role != "participant" or user.intake_id is None:
         return None
     intake = await _current_intake(session)
-    if intake is None or user.intake_id == intake.id:
+    if intake is None:
+        return None
+    if get_settings().expedition_enrollment_enabled:
+        already_enrolled = await session.scalar(
+            select(Participant.membership_id)
+            .join(Membership, Membership.id == Participant.membership_id)
+            .where(Membership.user_id == user.id, Membership.expedition_id == intake.id)
+        )
+        if already_enrolled is not None:
+            return None
+    if user.intake_id == intake.id:
         return None
     return user
 
@@ -1078,6 +1091,8 @@ async def _create_platform_user(
         intake = await _current_intake(session)
     if intake is None:
         return None
+    if get_settings().expedition_enrollment_enabled:
+        return await _enroll_application(session, app, intake)
     if app.user_id is not None:
         user = await session.get(User, app.user_id)
         if user is None:
@@ -1102,6 +1117,52 @@ async def _create_platform_user(
     app.user_id = user.id
     app.intake_id = intake.id
     await _assign_intake_welcome_tasks(session, intake.id, user.id)
+    return user.username, password
+
+
+async def _enroll_application(
+    session: AsyncSession, app: IntakeApplication, intake: Intake
+) -> tuple[str, str | None]:
+    # The funnel still stores legacy plan IDs and prices (ARG-270 owns the
+    # catalog cutover). Resolve the purchased plan in the application's stream.
+    plan_id = await session.scalar(
+        select(ExpeditionPlan.id).where(
+            ExpeditionPlan.expedition_id == intake.id,
+            ExpeditionPlan.legacy_plan_id == app.plan_id,
+        )
+    ) if app.plan_id is not None else None
+    if plan_id is None:
+        raise HTTPException(400, "У тарифа заявки нет соответствия в экспедиции")
+
+    # Two applications for the same Telegram account can be confirmed at once.
+    # Serialize account lookup and creation across those applications as well.
+    await session.execute(select(func.pg_advisory_xact_lock(app.tg_id)))
+    password = None
+    if app.user_id is not None:
+        user = await session.get(User, app.user_id)
+    else:
+        user, _ = await _service_user(session, app.tg_id)
+    if user is None:
+        body = AdminCreateUserRequest(
+            username=app.tg_username or f"argo_user_pending_{app.tg_id}",
+            display_name=_display_name(app),
+            role="participant",
+            intake_id=intake.id,
+            plan_id=app.plan_id,
+        )
+        user, password = await user_administration.provision_user(
+            session, body, create_personal_channel=False
+        )
+        if not app.tg_username:
+            user.username = f"argo_user_{user.id}"
+
+    await user_administration.enroll_participant(
+        session, user_id=user.id, expedition_id=intake.id, plan_id=plan_id,
+        allow_inactive_plan=True,
+    )
+    app.user_id = user.id
+    app.intake_id = intake.id
+    await session.flush()
     return user.username, password
 
 
@@ -1453,16 +1514,24 @@ async def _handle_confirm_payment(client: httpx.AsyncClient, session: AsyncSessi
     if chat_id != ADMIN_CHAT_ID:
         return
     app_id = int(cb["data"].split(":", 1)[1])
-    app = await session.get(IntakeApplication, app_id)
+    scoped_enrollment = get_settings().expedition_enrollment_enabled
+    app = await session.get(
+        IntakeApplication, app_id, populate_existing=scoped_enrollment,
+        with_for_update=True if scoped_enrollment else None,
+    )
     if app is None or app.status != STATUS_PAYMENT_REVIEW:
         await _answer_callback(client, cb["id"], "Уже обработано", alert=True)
         return
 
     try:
         created = await _finalize_payment(client, session, app, manual=False)
-    except HTTPException:
+    except HTTPException as exc:
         await session.rollback()
-        await _answer_callback(client, cb["id"], "Такой логин уже занят или набор не найден", alert=True)
+        detail = (
+            str(exc.detail) if scoped_enrollment
+            else "Такой логин уже занят или набор не найден"
+        )
+        await _answer_callback(client, cb["id"], detail, alert=True)
         return
     if created is None:
         await _answer_callback(
@@ -1769,6 +1838,8 @@ async def _reset_application(
     Порядок обязателен: сначала заявка, потом пользователь — `intake_applications.user_id`
     ссылается на `users.id` без ON DELETE, обратный порядок упрётся в FK.
     """
+    if app.user_id is not None and get_settings().expedition_enrollment_enabled:
+        raise HTTPException(409, "Заявка связана с аккаунтом и не может быть сброшена")
     status = app.status
     user_id = app.user_id
     tg_id = app.tg_id
@@ -1878,6 +1949,8 @@ async def _handle_confirm_command(
     if app is None:
         await _send(client, chat_id, f"Заявки для @{html.escape(target)} не найдено.")
         return
+    if get_settings().expedition_enrollment_enabled:
+        await session.refresh(app, with_for_update=True)
     if app.status == STATUS_CONFIRMED:
         await _send(client, chat_id, f"Заявка @{html.escape(target)} уже подтверждена.")
         return

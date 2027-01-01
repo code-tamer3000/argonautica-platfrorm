@@ -29,6 +29,7 @@ x-backend: &backend
   environment:
     UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
     EXPEDITION_PLAN_ADMIN_ENABLED: 'true'
+    EXPEDITION_ENROLLMENT_ENABLED: 'true'
   depends_on:
     - postgres
     - redis
@@ -105,6 +106,7 @@ services:
       # пользователя, чтобы гонять воронку с одного аккаунта бесконечно (ARG-95).
       # Только стенд — в прод-compose этого флага нет и быть не должно.
       INTAKE_BOT_ALLOW_RESET: "1"
+      EXPEDITION_ENROLLMENT_ENABLED: "true"
       # Окно оплаты (ARG-108): по умолчанию сутки, как на проде. На стенде ставится
       # что-нибудь вроде 0.05, чтобы прогнать сгорание брони за минуты, а не за сутки.
       INTAKE_PAYMENT_WINDOW_HOURS: ${INTAKE_PAYMENT_WINDOW_HOURS:-24}

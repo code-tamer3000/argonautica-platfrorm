@@ -1,5 +1,7 @@
 import { useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { activePlatformIntake } from '../../lib/intakes'
+import { api } from '../../lib/apiClient'
 import {
   useAdminIntakes,
   useAdminUsers,
@@ -9,6 +11,7 @@ import {
 } from '../../api/admin'
 import { useAdminPlans } from '../../api/plans'
 import { useAuth } from '../auth/AuthContext'
+import { useParticipation } from '../app/ExpeditionSelect'
 import { Modal } from '../../components/Overlay'
 import { Button } from '../../components/Button'
 import { Badge } from '../../components/Badge'
@@ -213,6 +216,7 @@ export function AdminUsers() {
     <div className={styles.page}>
       <PageHeader title="Пользователи">
         <div className={styles.listActions}>
+          <EnrollmentAction />
           <Button onClick={handleCreateOpen} disabled={intakes.length === 0}>
             Создать пользователя
           </Button>
@@ -515,5 +519,117 @@ export function AdminUsers() {
         </Modal>
       )}
     </div>
+  )
+}
+
+type EnrollmentPlan = { id: number; name: string }
+type EnrollmentOptions = {
+  accounts: { id: number; username: string; display_name: string }[]
+  expeditions: { id: number; name: string | null; starts_on: string; plans: EnrollmentPlan[] }[]
+}
+type EnrollmentRequest = { user_id: number; expedition_id: number; plan_id: number }
+type EnrollmentResult = { membership_id: number; expedition_id: number; plan: EnrollmentPlan }
+
+function EnrollmentAction() {
+  const { state, busy } = useParticipation()
+  const participation = state.status === 'ready' ? state.data.participation : null
+  const contextId = participation?.capabilities.expedition_id ?? null
+  const revision = participation?.revision ?? ''
+  const [open, setOpen] = useState(false)
+  const path = `/api/admin/enrollment?context_expedition_id=${contextId}`
+  const headers = { 'X-Expedition-Revision': revision }
+  const options = useQuery({
+    queryKey: ['admin', 'enrollment', contextId, revision],
+    queryFn: () => api<EnrollmentOptions | null>(path, { headers }),
+    enabled: !busy && contextId !== null && !!participation?.capabilities.can_administer,
+  })
+
+  if (!options.data || busy) return null
+  const save = (body: EnrollmentRequest) => api<EnrollmentResult>(path, {
+    method: 'POST', headers, body: JSON.stringify(body),
+  })
+  return (
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        Зачислить в экспедицию
+      </Button>
+      {open && <EnrollmentForm options={options.data} save={save} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
+
+function EnrollmentForm({ options, save, onClose }: {
+  options: EnrollmentOptions
+  save: (body: EnrollmentRequest) => Promise<EnrollmentResult>
+  onClose: () => void
+}) {
+  const [userId, setUserId] = useState('')
+  const [expeditionId, setExpeditionId] = useState('')
+  const [planId, setPlanId] = useState('')
+  const mutation = useMutation({ mutationFn: save })
+  const expedition = options.expeditions.find((item) => String(item.id) === expeditionId)
+  const account = options.accounts.find((item) => String(item.id) === userId)
+  const selectedPlan = expedition?.plans.find((item) => String(item.id) === planId)
+  const expeditionLabel = (item: EnrollmentOptions['expeditions'][number]) =>
+    item.name || intakeDate(item.starts_on)
+
+  return (
+    <Modal title="Зачислить в экспедицию" onClose={onClose} closeOnBackdrop={false}>
+      <form className={styles.form} onSubmit={(event) => {
+        event.preventDefault()
+        if (!account || !expedition || !selectedPlan || mutation.isPending) return
+        mutation.mutate({ user_id: account.id, expedition_id: expedition.id, plan_id: selectedPlan.id })
+      }}>
+        <label className={styles.label}>
+          Аккаунт
+          <select className={styles.input} value={userId} onChange={(event) => {
+            setUserId(event.target.value)
+            mutation.reset()
+          }} disabled={mutation.isPending} required>
+            <option value="">Выберите аккаунт</option>
+            {options.accounts.map((item) => (
+              <option key={item.id} value={item.id}>{item.display_name} (@{item.username})</option>
+            ))}
+          </select>
+        </label>
+        <label className={styles.label}>
+          Экспедиция
+          <select className={styles.input} value={expeditionId} onChange={(event) => {
+            setExpeditionId(event.target.value)
+            setPlanId('')
+            mutation.reset()
+          }} disabled={mutation.isPending} required>
+            <option value="">Выберите экспедицию</option>
+            {options.expeditions.map((item) => (
+              <option key={item.id} value={item.id}>{expeditionLabel(item)}</option>
+            ))}
+          </select>
+        </label>
+        <label className={styles.label}>
+          Тариф
+          <select className={styles.input} value={planId} onChange={(event) => {
+            setPlanId(event.target.value)
+            mutation.reset()
+          }} disabled={!expedition?.plans.length || mutation.isPending} required>
+            <option value="">
+              {expedition && !expedition.plans.length ? 'Нет активных тарифов' : 'Выберите тариф'}
+            </option>
+            {expedition?.plans.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        {mutation.data && account && expedition && (
+          <p role="status">
+            @{account.username} зачислен в «{expeditionLabel(expedition)}». Тариф «{mutation.data.plan.name}».
+          </p>
+        )}
+        {mutation.error && <p role="alert">{mutation.error.message}</p>}
+        <div className={styles.formActions}>
+          <Button type="button" variant="outline" onClick={onClose}>Закрыть</Button>
+          <Button type="submit" disabled={!account || !selectedPlan || mutation.isPending || mutation.isSuccess}>
+            {mutation.isPending ? 'Зачисляем…' : 'Зачислить'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   )
 }

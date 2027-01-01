@@ -460,3 +460,25 @@ The script reports missing expedition, account or tariff links, and snapshots wh
 cannot be mapped. Those applications remain in `public.intake_applications` for reconciliation.
 Repeating the script keeps confirmed rows already copied. The running legacy bot continues
 to read and write the public tables until the coordinated switch.
+
+## Enrollment into a second expedition (ARG-240)
+
+`EXPEDITION_ENROLLMENT_ENABLED` enables the shared enrollment path for the intake
+bot and the **Users → Enroll in expedition** admin form. Staging enables it in both
+services. Production defaults to the legacy path until the coordinated cutover.
+
+Enrollment adds one membership and participant profile for the selected expedition.
+It preserves the existing login, password and previous expedition profiles. A repeat
+with the same tariff returns the same participation. An already assigned tariff
+cannot be replaced through enrollment. The form clears the tariff when the selected
+expedition changes, and the server checks the operator's current session revision,
+rights in the destination and the selected tariff's scope.
+
+The bot uses the confirmed application's expedition and resolves the legacy tariff
+ID through the ARG-239 mapping. Confirmation keeps the original payment terms and
+can honor a tariff retired since selection. A missing mapping prevents confirmation.
+Existing accounts are matched by the application's account ID or verified Telegram
+ID. The new path provisions the membership and participant in the confirmation
+transaction. Diary rooms and welcome assignments are deferred until their domains
+support provisioning per participation. The staging `/reset` command rejects
+applications already linked to an account while this path is enabled.
