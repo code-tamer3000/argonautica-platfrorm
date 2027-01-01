@@ -58,6 +58,8 @@ _ADMIN_OPERATIONS = (
 
 
 _SCOPED_ADMIN_OPERATIONS = (
+    ("get", "/enrollment", "enrollment_options", "200"),
+    ("post", "/enrollment", "enroll_user", "200"),
     ("get", "/expeditions/{expedition_id}/plans", "list_expedition_plans", "200"),
     ("post", "/expeditions/{expedition_id}/plans", "create_expedition_plan", "201"),
     ("patch", "/expeditions/{expedition_id}/plans/{plan_id}", "update_expedition_plan", "200"),
