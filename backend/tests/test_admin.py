@@ -57,9 +57,18 @@ _ADMIN_OPERATIONS = (
 )
 
 
+_SCOPED_ADMIN_OPERATIONS = (
+    ("get", "/expeditions/{expedition_id}/plans", "list_expedition_plans", "200"),
+    ("post", "/expeditions/{expedition_id}/plans", "create_expedition_plan", "201"),
+    ("patch", "/expeditions/{expedition_id}/plans/{plan_id}", "update_expedition_plan", "200"),
+    ("delete", "/expeditions/{expedition_id}/plans/{plan_id}", "delete_expedition_plan", "204"),
+)
+
+
 def test_admin_openapi_operations() -> None:
     paths = app.openapi()["paths"]
-    expected = {(method, "/api/admin" + path) for method, path, _, _ in _ADMIN_OPERATIONS}
+    registered = _ADMIN_OPERATIONS + _SCOPED_ADMIN_OPERATIONS
+    expected = {(method, "/api/admin" + path) for method, path, _, _ in registered}
     actual = {
         (method, path)
         for path, operations in paths.items()
@@ -67,7 +76,7 @@ def test_admin_openapi_operations() -> None:
         for method in operations
     }
     assert actual == expected
-    for method, path, name, status_code in _ADMIN_OPERATIONS:
+    for method, path, name, status_code in registered:
         full_path = "/api/admin" + path
         operation = paths[full_path][method]
         path_suffix = re.sub(r"\W", "_", full_path)

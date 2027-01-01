@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import {
+  type ExpeditionPlanScope,
   useAdminPlans,
+  useExpeditionPlans,
   useCreatePlan,
   useUpdatePlan,
   useDeletePlan,
@@ -11,6 +13,7 @@ import { Button } from '../../components/Button'
 import { PageHeader } from '../../components/PageHeader'
 import { Spinner } from '../../components/Spinner'
 import { toast } from '../../stores/toast'
+import { useParticipation } from '../app/ExpeditionSelect'
 import styles from './admin.module.css'
 
 interface PlanFormValues {
@@ -101,10 +104,40 @@ function PlanForm({ initial, onSubmit }: PlanFormProps) {
 }
 
 export function AdminPlans() {
-  const { data: plans = [], isLoading } = useAdminPlans()
-  const createPlan = useCreatePlan()
-  const updatePlan = useUpdatePlan()
-  const deletePlan = useDeletePlan()
+  const { state, busy } = useParticipation()
+  const participation = state.status === 'ready' ? state.data.participation : null
+  const expeditionId = participation?.capabilities.expedition_id ?? null
+  const scope = participation && expeditionId !== null
+    ? { expeditionId, revision: participation.revision }
+    : null
+  const scoped = useExpeditionPlans(scope)
+  const legacy = useAdminPlans(scoped.isSuccess && scoped.data === null)
+  const source = scoped.data === null ? legacy : scoped
+
+  if (state.status === 'loading' || busy || (scope && source.isLoading)) {
+    return <div className={styles.page}><Spinner /></div>
+  }
+  if (state.status === 'error' || source.isError) {
+    return <p className={styles.mediaEmpty}>
+      {source.error?.message ?? 'Не удалось загрузить тарифы'}
+    </p>
+  }
+  if (!scope) return <p className={styles.mediaEmpty}>Выберите экспедицию.</p>
+  if (!source.data) return null
+
+  return (
+    <PlanCatalog
+      key={scope.revision}
+      scope={scoped.data === null ? null : scope}
+      plans={source.data}
+    />
+  )
+}
+
+function PlanCatalog({ scope, plans }: { scope: ExpeditionPlanScope | null; plans: PlanOut[] }) {
+  const createPlan = useCreatePlan(scope)
+  const updatePlan = useUpdatePlan(scope)
+  const deletePlan = useDeletePlan(scope)
 
   const [createOpen, setCreateOpen] = useState(false)
   const [editItem, setEditItem] = useState<PlanOut | null>(null)
@@ -159,8 +192,6 @@ export function AdminPlans() {
         toast(err instanceof Error ? err.message : 'Ошибка', 'error'),
     })
   }
-
-  if (isLoading) return <div className={styles.page}><Spinner /></div>
 
   return (
     <div className={styles.page}>

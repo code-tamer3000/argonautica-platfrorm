@@ -8,6 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 
 from app.api.admin import router as admin_router
+from app.api.admin.plans import expedition_router as expedition_plans_router
 from app.api.applications import router as applications_router
 from app.api.argonauts import router as argonauts_router
 from app.api.auth import router as auth_router
@@ -75,6 +76,7 @@ app.add_middleware(ObservabilityMiddleware)
 
 app.include_router(auth_router)
 app.include_router(admin_router)
+app.include_router(expedition_plans_router)
 app.include_router(applications_router)
 app.include_router(rooms_router)
 app.include_router(messages_router)
