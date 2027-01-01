@@ -25,12 +25,14 @@ async def test_scoped_plan_admin_crud(
     second = await get_or_create_intake(session, date(2020, 5, 1))
     local_admin = await make_user(intake_id=first.id)
     global_admin = await make_user(intake_id=first.id)
+    participant = await make_user(intake_id=first.id)
     membership = Membership(user_id=local_admin.id, expedition_id=first.id, is_active=True)
     session.add_all([
         Expedition(id=first.id, starts_on=first.starts_on, ends_on=first.ends_on),
         Expedition(id=second.id, starts_on=second.starts_on, ends_on=second.ends_on),
         PlatformAdmin(user_id=global_admin.id),
         membership,
+        Membership(user_id=participant.id, expedition_id=first.id, is_active=True),
     ])
     await session.flush()
     session.add(ExpeditionAdmin(membership_id=membership.id))
@@ -40,6 +42,12 @@ async def test_scoped_plan_admin_crud(
 
     first_url = f"/api/admin/expeditions/{first.id}/plans"
     second_url = f"/api/admin/expeditions/{second.id}/plans"
+    participant_token = await login(client, participant.username, "initpass123")
+    viewer = auth_headers(participant_token["access_token"])
+    listed = await client.get("/api/auth/participations", headers=viewer)
+    viewer["X-Expedition-Revision"] = listed.json()["participation"]["revision"]
+    assert (await client.get(first_url, headers=viewer)).status_code == 403
+
     local_token = await login(client, local_admin.username, "initpass123")
     local = auth_headers(local_token["access_token"])
     listed = await client.get("/api/auth/participations", headers=local)
