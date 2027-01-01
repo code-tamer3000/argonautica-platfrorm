@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # в БЗ (лекции, записи в m4a/mp3) — держим отдельно от видео-лимита.
     media_max_audio_bytes: int = 209_715_200  # 200 МБ
 
+    # Scoped tariff UI is enabled on staging and during the coordinated cutover.
+    expedition_plan_admin_enabled: bool = False
+
     # --- Intake-бот: ссылка «Забыли пароль?» на экране логина (ARG-167) ---
     # Username бота без @ (например, argonautica_intake_bot). Пусто -> ссылка на логине
     # не показывается: бот другого контура (стенд/локалка) не должен вести в прод-бота.

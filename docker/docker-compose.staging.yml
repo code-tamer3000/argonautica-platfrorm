@@ -28,6 +28,7 @@ x-backend: &backend
   env_file: ../.env
   environment:
     UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
+    EXPEDITION_PLAN_ADMIN_ENABLED: 'true'
   depends_on:
     - postgres
     - redis

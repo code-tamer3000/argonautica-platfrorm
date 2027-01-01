@@ -192,6 +192,14 @@ profiles remain without a tariff and are counted in the output for reconciliatio
 The composite participant foreign key enforces the expedition scope. This backfill
 leaves legacy application rows and their price snapshots untouched.
 
+The scoped admin screen uses `GET/POST /api/admin/expeditions/{expedition_id}/plans`
+and `PATCH/DELETE .../{plan_id}`. These requests require the selected participation's
+revision and administrative capability in that expedition. Deletion returns 409 for
+imported tariffs and tariffs referenced by domain data or a price snapshot.
+`EXPEDITION_PLAN_ADMIN_ENABLED` is enabled on staging and defaults to off for rollout
+compatibility with the old bot and legacy admin consumers. Seed the staging catalog
+before testing the scoped screen.
+
 ## intake_stages / expedition_locks
 Круг Экспедиции — see [EXPEDITION.md](EXPEDITION.md) for the full contract.
 `intake_stages` — one intake's schedule (6 rows, one per `kind`); a stage's length is

@@ -445,3 +445,18 @@ temporary placeholder; final copy is a separate follow-up.
 - Consent is recorded on `intake_applications` (`offer_accepted_at`, `offer_version`)
   **before** the funnel reveals payment details — see step 4–5 above. There is no path from
   `choosing_plan` to `awaiting_receipt` that skips `awaiting_offer`.
+
+
+### Confirmed applications during the commerce migration (ARG-239)
+
+After expedition tariffs and the corresponding `identity.users` rows have been copied,
+run `python -m scripts.backfill_confirmed_applications` in the controlled migration
+environment. The script keeps application IDs, consent, receipt references and timestamps.
+It looks up the chosen tariff and all price snapshot keys using the application's original
+expedition. Snapshot values, including discounts, are copied as stored. Legacy applications
+without a snapshot retain that state.
+
+The script reports missing expedition, account or tariff links, and snapshots whose keys
+cannot be mapped. Those applications remain in `public.intake_applications` for reconciliation.
+Repeating the script keeps confirmed rows already copied. The running legacy bot continues
+to read and write the public tables until the coordinated switch.
