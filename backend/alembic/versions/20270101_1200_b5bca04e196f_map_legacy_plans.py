@@ -1,6 +1,7 @@
 """Map a legacy tariff to its copy in each expedition (ARG-267)."""
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "b5bca04e196f"
