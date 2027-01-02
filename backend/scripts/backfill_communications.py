@@ -37,9 +37,9 @@ async def _copy_and_check(
         ON CONFLICT DO NOTHING
     """))
     mismatches = await session.scalar(text(f"""
-        SELECT EXISTS (
-            ({source}) EXCEPT (SELECT {columns} FROM communications.{table})
-        )
+        WITH source AS ({source}), target AS (SELECT {columns} FROM communications.{table})
+        SELECT EXISTS (TABLE source EXCEPT TABLE target)
+            OR EXISTS (TABLE target EXCEPT TABLE source)
     """))
     if mismatches:
         raise RuntimeError(f"Communications transfer disagrees with source: {table}")
@@ -87,7 +87,8 @@ async def backfill_communications(session: AsyncSession) -> dict[str, int]:
                 'communications.{table}_id_seq',
                 GREATEST(
                     (SELECT max(id) FROM communications.{table}),
-                    (SELECT last_value FROM communications.{table}_id_seq)
+                    (SELECT last_value FROM communications.{table}_id_seq),
+                    pg_sequence_last_value(pg_get_serial_sequence('public.{table}', 'id')::regclass)
                 )
             )
         """))

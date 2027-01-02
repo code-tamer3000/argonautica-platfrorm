@@ -11,7 +11,7 @@ from app.models.plan import Plan
 from app.models.room import Room, RoomMember, RoomPlan
 from app.models.user import User
 from app.services.chat_access import ChatAccess, chat_access, room_tariffs
-from app.services.chat_contacts import expedition_contacts
+from app.services.chat_contacts import ChatContact, expedition_contacts
 from app.services.expedition_scope import room_in_expedition, selected_intake
 from app.services.media import presign_asset_urls
 from app.services.message_reads import unread_messages
@@ -276,7 +276,7 @@ async def _load_room_list_data(
     unread = await _load_unread_counts(session, room_ids, current_user)
     dm_peer_map, peers = await _load_dm_peers(session, rooms, current_user)
     access = await chat_access(session, current_user)
-    scoped_contacts = {}
+    scoped_contacts: dict[int, ChatContact] = {}
     if access is not None and dm_peer_map:
         scoped_contacts, _ = await expedition_contacts(session, access.expedition_id)
 

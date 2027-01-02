@@ -86,7 +86,7 @@ function ParticipationShell() {
 
 function Shell({ communicationsOnly = false }: { communicationsOnly?: boolean }) {
   const location = useLocation()
-  const badges = useNavBadges()
+  const badges = useNavBadges(communicationsOnly)
   const visibleRoutes = communicationsOnly
     ? routes.filter((route) => route.path === '/chats' || route.path === '/news')
     : routes
