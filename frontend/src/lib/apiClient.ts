@@ -124,13 +124,13 @@ export interface ApiOptions {
 
 export async function api<T>(path: string, init: RequestInit = {}, opts: ApiOptions = {}): Promise<T> {
   const auth = opts.auth ?? true
-  if (auth && participationRevision && !headers.has('X-Participation-Revision')) {
-    headers.set('X-Participation-Revision', participationRevision)
-  }
-  if (auth && expeditionRevision) {
+  if (auth && (expeditionRevision || participationRevision)) {
     const headers = new Headers(init.headers)
-    if (!headers.has('X-Expedition-Revision')) {
+    if (expeditionRevision && !headers.has('X-Expedition-Revision')) {
       headers.set('X-Expedition-Revision', expeditionRevision)
+    }
+    if (participationRevision && !headers.has('X-Participation-Revision')) {
+      headers.set('X-Participation-Revision', participationRevision)
     }
     init = { ...init, headers }
   }

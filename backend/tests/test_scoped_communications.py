@@ -125,7 +125,9 @@ async def test_channel_tariffs_are_scoped_and_checked_on_every_read(
     viewer = await make_user()
     assert viewer.intake_id is not None
     expedition = await get_or_create_intake(session, date.today() - timedelta(days=132))
-    session.add(Expedition(id=expedition.id, starts_on=expedition.starts_on))
+    session.add(Expedition(
+        id=expedition.id, starts_on=expedition.starts_on, ends_on=expedition.ends_on,
+    ))
     await session.flush()
     plan = ExpeditionPlan(expedition_id=expedition.id, name="Required", price=100)
     session.add(plan)

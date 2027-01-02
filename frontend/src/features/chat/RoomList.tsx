@@ -90,7 +90,7 @@ export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
   const { data: plans = [] } = usePlans()
   const [q, setQ] = useState('')
   const [modal, setModal] = useState<'chat' | 'group' | null>(null)
-  const badges = useNavBadges()
+  const badges = useNavBadges(true)
 
   const { dms, groups, pinnedChannels, diaryGroups, otherChannels } = useMemo(() => {
     const list = rooms ?? []
