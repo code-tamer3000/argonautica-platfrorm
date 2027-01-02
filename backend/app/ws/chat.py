@@ -11,11 +11,13 @@ from typing import Annotated, Any
 import jwt
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 
+from app.core.config import settings
 from app.core.redis import redis_client
 from app.core.security import ACCESS_TOKEN_TYPE, decode_token
 from app.db.session import SessionLocal
 from app.models.intake import ExpeditionSession
 from app.models.user import User
+from app.services.chat_access import chat_access, room_admin
 from app.services.rooms import assert_can_write, assert_room_access, load_room
 from app.services.visibility import is_cheap_tariff
 from app.ws import schemas
@@ -55,7 +57,21 @@ async def _authenticate(websocket: WebSocket, token: str | None) -> tuple[User, 
             return None
         websocket.state.expedition_sid = sid
         websocket.state.expedition_revision = context.revision if context else None
-        cheap_tariff = await is_cheap_tariff(session, user)
+        if settings.expedition_communications_enabled:
+            raw_sid = payload.get("sid")
+            session.info["chat_credentials"] = (
+                raw_sid if isinstance(raw_sid, str) else None,
+                websocket.query_params.get("participation"),
+            )
+            try:
+                access = await chat_access(session, user)
+            except HTTPException:
+                await websocket.close(code=1008)
+                return None
+            websocket.state.chat_credentials = session.info["chat_credentials"]
+            cheap_tariff = access.cheap_tariff if access else False
+        else:
+            cheap_tariff = await is_cheap_tariff(session, user)
     return user, cheap_tariff
 
 
@@ -80,8 +96,9 @@ async def _subscribe(conn: Conn, room_id: int) -> None:
     """Подписка с серверной проверкой доступа (членство dm/group, вариант А канала)."""
     async with SessionLocal() as session:
         try:
+            user = await conn.refresh_scoped_user(session) if conn.scoped else conn.user
             sid = conn.websocket.state.expedition_sid
-            if sid:
+            if sid and not conn.scoped:
                 context = await session.get(ExpeditionSession, sid)
                 if context:
                     if context.revision != conn.websocket.state.expedition_revision:
@@ -90,7 +107,7 @@ async def _subscribe(conn: Conn, room_id: int) -> None:
                         expedition_intake_id=context.intake_id, expedition_viewer=conn.user.id,
                     )
             room = await load_room(session, room_id)
-            await assert_room_access(session, room, conn.user)
+            await assert_room_access(session, room, user)
         except HTTPException as exc:
             await conn.send_json(schemas.error_event(str(exc.detail), room_id=room_id))
             return
@@ -115,13 +132,19 @@ async def _handle(conn: Conn, data: Any) -> None:
             manager.unsubscribe(conn, room_id)
             await conn.send_json(schemas.unsubscribed_event(room_id))
         elif room_id in conn.subscribed:
-            if conn.user.graduated_at is not None:
+            if conn.scoped or conn.user.graduated_at is not None:
                 async with SessionLocal() as session:
                     try:
+                        user = await conn.refresh_scoped_user(session) if conn.scoped else conn.user
                         room = await load_room(session, room_id)
-                        await assert_room_access(session, room, conn.user)
-                        await assert_can_write(session, room, conn.user)
+                        await assert_room_access(session, room, user)
+                        await assert_can_write(session, room, user)
+                        if conn.scoped and room.is_readonly and not await room_admin(
+                            session, room, user,
+                        ):
+                            return
                     except HTTPException:
+                        manager.unsubscribe(conn, room_id)
                         return
             await publish_room_event(
                 room_id, schemas.typing_event(room_id, conn.user.id)

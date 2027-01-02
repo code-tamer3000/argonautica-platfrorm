@@ -3,7 +3,10 @@ import { clearTokens, getAccessToken, getRefreshToken, setTokens } from './token
 import type { TokenPair } from './types'
 
 export const EXPEDITION_CONTEXT_CHANGED = 'expedition-context-changed'
-const LEGACY_STALE_CONTEXT = 'Экспедиция изменилась. Откройте раздел заново.'
+const STALE_CONTEXT_MESSAGES = new Set([
+  'Экспедиция изменилась. Откройте раздел заново.',
+  'Expedition context changed. Reload it first.',
+])
 
 export let expeditionRevision: string | null = null
 export let participationRevision: string | null = null
@@ -151,7 +154,7 @@ export async function api<T>(path: string, init: RequestInit = {}, opts: ApiOpti
       body && typeof body === 'object' && 'detail' in body
         ? (body as { detail: unknown }).detail
         : res.statusText
-    if (res.status === 409 && detail === LEGACY_STALE_CONTEXT) {
+    if (res.status === 409 && typeof detail === 'string' && STALE_CONTEXT_MESSAGES.has(detail)) {
       window.dispatchEvent(new Event(EXPEDITION_CONTEXT_CHANGED))
     }
     throw new ApiError(res.status, typeof detail === 'string' ? detail : JSON.stringify(detail))
