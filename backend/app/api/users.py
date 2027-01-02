@@ -105,7 +105,8 @@ async def list_contacts(
             c.user.display_name,
         ))
         signed = await presign_asset_urls(
-            session, {c.user.avatar_media_id for c in visible if c.user.avatar_media_id is not None},
+            session,
+            {c.user.avatar_media_id for c in visible if c.user.avatar_media_id is not None},
         )
         return [
             _public_out(c.user, _avatar(c.user, signed), {}).model_copy(update={

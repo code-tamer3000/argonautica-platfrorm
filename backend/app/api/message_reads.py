@@ -73,28 +73,30 @@ async def mark_read(
                 unread_count=unread,
             )
         # Канал: ленивое членство только ради last_read_message_id.
-        membership = await get_or_create_channel_membership(session, room, current_user)
+        await get_or_create_channel_membership(session, room, current_user)
 
     # Только вперёд — не откатываем назад.
-    await session.execute(
+    cursor = await session.scalar(
         update(RoomMember)
         .where(RoomMember.room_id == room_id, RoomMember.user_id == current_user.id)
         .values(last_read_message_id=func.greatest(
             RoomMember.last_read_message_id, body.last_read_message_id,
         ))
+        .returning(RoomMember.last_read_message_id)
     )
-    await session.refresh(membership)
+    if cursor is None:
+        raise HTTPException(403, "Not a member of this room")
 
     remaining = unread_messages(current_user.id).where(Message.room_id == room_id).subquery()
     unread = (await session.execute(select(func.count()).select_from(remaining))).scalar_one()
     # Read-receipt: подписчики комнаты узнают, до какого места дочитал юзер.
     read_event = ws_schemas.read_event(
-        room_id, current_user.id, membership.last_read_message_id
+        room_id, current_user.id, cursor
     )
     after_commit(session, lambda: publish_room_event(room_id, read_event))
     return ReadStateOut(
         room_id=room_id,
-        last_read_message_id=membership.last_read_message_id,
+        last_read_message_id=cursor,
         unread_count=unread,
     )
 

@@ -69,7 +69,8 @@ async def get_current_user(
         path = request.url.path
         chat_paths = ("/api/rooms", "/api/media", "/api/torch", "/api/users/contacts")
         if path.startswith(chat_paths):
-            session.info["chat_credentials"] = (sid, request.headers.get("X-Participation-Revision"))
+            revision = request.headers.get("X-Participation-Revision")
+            session.info["chat_credentials"] = (sid, revision)
             # Match the participation -> legacy lock order used when switching.
             await chat_access(session, user)
     if user.role == "admin" and sid:

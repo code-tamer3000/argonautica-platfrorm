@@ -131,7 +131,9 @@ async def update_group_readonly(
 ) -> RoomOut:
     """Включить/выключить режим «только чтение» для группы (ARG-142). Только
     platform admin — владелец группы этим управлять не может."""
-    return await room_management.update_group_readonly(session, room_id, body.is_readonly, current_admin)
+    return await room_management.update_group_readonly(
+        session, room_id, body.is_readonly, current_admin,
+    )
 
 
 @router.get("/{room_id}/members", response_model=list[MemberOut])

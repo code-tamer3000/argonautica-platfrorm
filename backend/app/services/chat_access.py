@@ -90,7 +90,7 @@ async def room_admin(session: AsyncSession, room: Room, user: User) -> bool:
     if access is None or room.is_personal:
         return user.role == "admin"
     assert_room_scope(room, access)
-    if room.intake_id is None and not room.torch_scope:
+    if room.type == "dm" or (room.intake_id is None and not room.torch_scope):
         return access.capabilities.is_platform_admin
     return access.can_administer
 
@@ -110,7 +110,9 @@ async def room_tariffs(
         RoomExpeditionPlan.room_id == room_id
     ).limit(1)):
         return True, []
-    legacy = list(await session.scalars(select(RoomPlan.plan_id).where(RoomPlan.room_id == room_id)))
+    legacy = list(await session.scalars(
+        select(RoomPlan.plan_id).where(RoomPlan.room_id == room_id)
+    ))
     if not legacy or expedition_id is None:
         return bool(legacy), []
     mapped = list(await session.scalars(
@@ -127,7 +129,8 @@ async def assert_scoped_room_access(
 ) -> None:
     assert_room_scope(room, access)
     if room.type == "channel":
-        if access.can_administer and (room.intake_id is not None or access.capabilities.is_platform_admin):
+        can_manage = room.intake_id is not None or access.capabilities.is_platform_admin
+        if access.can_administer and can_manage:
             return
         restricted, plans = await room_tariffs(session, room.id, access.expedition_id)
         if not restricted or access.plan_id in plans:
@@ -147,6 +150,7 @@ async def replace_scoped_room_tariffs(
     ))
     if {plan.id for plan in plans} != set(plan_ids):
         raise HTTPException(404, "Plan not found in this expedition")
+    await session.execute(select(Room.id).where(Room.id == room.id).with_for_update())
     await session.execute(delete(RoomExpeditionPlan).where(RoomExpeditionPlan.room_id == room.id))
     await session.execute(delete(RoomPlan).where(RoomPlan.room_id == room.id))
     session.add_all(

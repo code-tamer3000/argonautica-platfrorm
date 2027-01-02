@@ -99,12 +99,11 @@ async def _count_owners(session: AsyncSession, room_id: int) -> int:
 
 
 async def _require_group_owner_or_admin(
-    session: AsyncSession, room_id: int, current_user: User
+    session: AsyncSession, room: Room, current_user: User
 ) -> None:
     """Админ может управлять группой без членства."""
-    room = await load_room(session, room_id)
     is_admin = await room_admin(session, room, current_user)
-    if not is_admin and not await _is_room_owner(session, room_id, current_user.id):
+    if not is_admin and not await _is_room_owner(session, room.id, current_user.id):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Owner or admin required")
 
 
@@ -142,7 +141,9 @@ async def create_room(
         if not body.torch:
             if access is None and current_user.role != "admin":
                 assert_not_graduated(current_user)
-            elif access is not None and access.graduated_at is not None and not access.can_administer:
+            elif (
+                access is not None and access.graduated_at is not None and not access.can_administer
+            ):
                 raise HTTPException(403, "Graduated participants cannot create groups")
         can_create_group = (
             current_user.can_create_groups if access is None else access.can_create_groups
@@ -198,6 +199,8 @@ async def update_channel(
     current_user: User,
 ) -> RoomOut:
     """Править канал: название, привязка к потоку/тарифам (ARG-96). Только channel."""
+    if await chat_access(session, current_user) is None and current_user.role != "admin":
+        raise HTTPException(403, "Admin role required")
     room = await load_room(session, room_id)
     if room.type != "channel" or room.is_personal or room.is_news:
         raise HTTPException(
@@ -248,7 +251,7 @@ async def update_room_avatar(
         if room.created_by != current_user.id:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Not your diary")
     elif room.type == "group":
-        await _require_group_owner_or_admin(session, room_id, current_user)
+        await _require_group_owner_or_admin(session, room, current_user)
     else:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not your diary")
 
@@ -277,7 +280,7 @@ async def update_group_name(
     управлять группой, не будучи её участником."""
     room = await _load_group(session, room_id)
 
-    await _require_group_owner_or_admin(session, room_id, current_user)
+    await _require_group_owner_or_admin(session, room, current_user)
 
     room.name = _validate_room_name(name)
     await session.flush()
@@ -300,6 +303,8 @@ async def update_group_readonly(
 ) -> RoomOut:
     """Включить/выключить режим «только чтение» для группы (ARG-142). Только
     platform admin — владелец группы этим управлять не может."""
+    if await chat_access(session, current_user) is None and current_user.role != "admin":
+        raise HTTPException(403, "Admin role required")
     room = await _load_group(session, room_id)
     if not await room_admin(session, room, current_user):
         raise HTTPException(403, "Admin role required")
@@ -337,7 +342,7 @@ async def add_member(
     """Добавить участника. Можно owner группы или platform-admin. Идемпотентно."""
     room = await _load_group(session, room_id)
 
-    await _require_group_owner_or_admin(session, room_id, current_user)
+    await _require_group_owner_or_admin(session, room, current_user)
 
     target = await session.get(User, user_id)
     if target is None:
@@ -373,7 +378,7 @@ async def remove_member(
 
     is_self = user_id == current_user.id
     if not is_self:
-        await _require_group_owner_or_admin(session, room_id, current_user)
+        await _require_group_owner_or_admin(session, room, current_user)
 
     membership = await session.get(RoomMember, (room_id, user_id))
     if membership is None:
@@ -403,9 +408,9 @@ async def delete_room(
 
     Только для type == 'group' — dm и каналы этим путём не удаляются.
     """
-    await _load_group(session, room_id)
+    room = await _load_group(session, room_id)
 
-    await _require_group_owner_or_admin(session, room_id, current_user)
+    await _require_group_owner_or_admin(session, room, current_user)
 
     msg_ids = list(
         (

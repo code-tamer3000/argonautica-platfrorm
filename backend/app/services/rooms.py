@@ -261,7 +261,8 @@ async def assert_can_write(
     сообщений."""
     access = await chat_access(session, user)
     graduated_at = user.graduated_at if access is None or room.is_personal else access.graduated_at
-    if graduated_at is not None and not (reaction and room.is_news):
+    graduation_applies = access is None or room.is_personal or not access.can_administer
+    if graduation_applies and graduated_at is not None and not (reaction and room.is_news):
         torch_available = room.torch_scope and not await is_torch_hidden(session, user)
         if not torch_available:
             peer = await _dm_peer(session, room, user) if room.type == "dm" else None

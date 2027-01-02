@@ -94,8 +94,8 @@ async def _presence_disconnect(user: User) -> None:
 
 async def _subscribe(conn: Conn, room_id: int) -> None:
     """Подписка с серверной проверкой доступа (членство dm/group, вариант А канала)."""
-    async with SessionLocal() as session:
-        try:
+    try:
+        async with SessionLocal() as session:
             user = await conn.refresh_scoped_user(session) if conn.scoped else conn.user
             sid = conn.websocket.state.expedition_sid
             if sid and not conn.scoped:
@@ -108,9 +108,9 @@ async def _subscribe(conn: Conn, room_id: int) -> None:
                     )
             room = await load_room(session, room_id)
             await assert_room_access(session, room, user)
-        except HTTPException as exc:
-            await conn.send_json(schemas.error_event(str(exc.detail), room_id=room_id))
-            return
+    except HTTPException as exc:
+        await conn.send_json(schemas.error_event(str(exc.detail), room_id=room_id))
+        return
     manager.subscribe(conn, room_id)
     await conn.send_json(schemas.subscribed_event(room_id))
 

@@ -12,8 +12,9 @@ from app.models.domain_catalog import Expedition, ExpeditionPlan
 from app.models.membership import ExpeditionAdmin, Membership, Participant
 from app.models.room import Room, RoomExpeditionPlan
 from app.models.user import User
+from app.ws.pubsub import publish_room_event, publish_user_event
 
-from .conftest import MakeUser, auth_headers, get_or_create_intake, login
+from .conftest import AddMembership, MakeUser, auth_headers, get_or_create_intake, login
 from .test_ws import _client, _is, _wait, _ws_url
 
 
@@ -154,7 +155,7 @@ async def test_channel_tariffs_are_scoped_and_checked_on_every_read(
 
 
 async def test_socket_denies_foreign_room_and_closes_after_membership_revocation(
-    session: AsyncSession, make_user: MakeUser,
+    session: AsyncSession, make_user: MakeUser, add_membership: AddMembership,
 ) -> None:
     user = await make_user()
     assert user.intake_id is not None
@@ -162,8 +163,10 @@ async def test_socket_denies_foreign_room_and_closes_after_membership_revocation
     membership = await _participate(session, user, user.intake_id)
     channel = Room(type="channel", created_by=user.id, intake_id=user.intake_id, name="Own")
     closed = Room(type="channel", created_by=user.id, intake_id=foreign.id, name="Foreign")
-    session.add_all((channel, closed))
+    group = Room(type="group", created_by=user.id, intake_id=user.intake_id, name="Group")
+    session.add_all((channel, closed, group))
     await session.commit()
+    group_membership = await add_membership(group.id, user.id, "member")
     async with _client() as client:
         token = (await login(client, user.username, "initpass123"))["access_token"]
         headers = await _scope(client, auth_headers(token))
@@ -173,9 +176,18 @@ async def test_socket_denies_foreign_room_and_closes_after_membership_revocation
             assert (await _wait(ws, _is("error")))["room_id"] == closed.id
             await ws.send_json({"type": "subscribe", "room_id": channel.id})
             await _wait(ws, _is("subscribed"))
+            await ws.send_json({"type": "subscribe", "room_id": group.id})
+            await _wait(ws, _is("subscribed"))
+            await session.delete(group_membership)
+            await session.commit()
+            await publish_room_event(group.id, {"type": "revoked-room"})
+            await publish_user_event(user.id, {"type": "barrier"})
+            event = await _wait(ws, lambda m: m["type"] in ("revoked-room", "barrier"))
+            assert event["type"] == "barrier"
+
             membership.is_active = False
             await session.commit()
-            await ws.send_json({"type": "ping"})
+            await publish_room_event(channel.id, {"type": "revoked-expedition"})
             with pytest.raises(WebSocketDisconnect) as error:
-                await _wait(ws, _is("pong"))
+                await _wait(ws, _is("revoked-expedition"))
             assert error.value.code == 1008
