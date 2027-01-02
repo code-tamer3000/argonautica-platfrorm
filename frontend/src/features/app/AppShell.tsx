@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ExpeditionGate, ExpeditionSelect, useParticipation } from './ExpeditionSelect'
-import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useRooms } from '../../api/rooms'
 import { GlobalPlayer } from '../../components/GlobalPlayer'
@@ -63,6 +63,9 @@ function ParticipationShell() {
     : capabilities?.is_participant && expeditionId === user?.intake_id)
 
   if (canOpenSections && !busy) return <Shell />
+  if (expeditionId != null && state.status === 'ready' && state.data.communications && !busy) {
+    return <Shell communicationsOnly />
+  }
 
   return (
     <div className={`col ${styles.shell}`}>
@@ -81,9 +84,12 @@ function ParticipationShell() {
   )
 }
 
-function Shell() {
+function Shell({ communicationsOnly = false }: { communicationsOnly?: boolean }) {
   const location = useLocation()
-  const badges = useNavBadges()
+  const badges = useNavBadges(communicationsOnly)
+  const visibleRoutes = communicationsOnly
+    ? routes.filter((route) => route.path === '/chats' || route.path === '/news')
+    : routes
   const accessCtx = useAccessContext()
 
   // Для подсветки нава: /news резолвится в /chats/:id или /diaries/:id, и без
@@ -189,7 +195,7 @@ function Shell() {
 
   return (
     <div className={`col ${styles.shell}`}>
-      <Header notifications />
+      <Header notifications={!communicationsOnly} />
       <ConnectionBanner />
       <div className={styles.body}>
         <nav ref={navRef} className={styles.sidenav}>
@@ -204,7 +210,7 @@ function Shell() {
               style={{ transform: `translate(${glider.x}px, ${glider.y}px)`, width: glider.w, height: glider.h }}
             />
           )}
-          {routes.filter((cfg) => !cfg.hidden && isRouteVisible(cfg.access, accessCtx)).map((cfg) => {
+          {visibleRoutes.filter((cfg) => !cfg.hidden && isRouteVisible(cfg.access, accessCtx)).map((cfg) => {
             const badgeValue = cfg.badgeKey ? badges[cfg.badgeKey] : 0
             const content = (
               <>
@@ -240,7 +246,7 @@ function Shell() {
         </nav>
         <main className={styles.content}>
           <Routes>
-            {routes.map((cfg) => (
+            {visibleRoutes.map((cfg) => (
               <Route key={cfg.path} element={<RequireAccess access={cfg.access} />}>
                 {cfg.renderRoutes ? cfg.renderRoutes() : (
                   <>
@@ -252,12 +258,15 @@ function Shell() {
                 )}
               </Route>
             ))}
+            {communicationsOnly && <Route path="*" element={<Navigate to="/chats" replace />} />}
           </Routes>
         </main>
       </div>
-      <WelcomePopup />
-      <LimboPopup />
-      <GraduationPopup />
+      {!communicationsOnly && <>
+        <WelcomePopup />
+        <LimboPopup />
+        <GraduationPopup />
+      </>}
       <GlobalPlayer />
       <Toasts />
     </div>

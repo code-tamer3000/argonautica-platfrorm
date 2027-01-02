@@ -12,6 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.room import Room, RoomMember, RoomPlan
 from app.models.user import User
+from app.services.chat_access import (
+    ChatAccess,
+    assert_room_scope,
+    assert_scoped_room_access,
+    chat_access,
+    room_admin,
+)
+from app.services.chat_contacts import can_contact, expedition_contacts
 from app.services.expedition_scope import room_in_expedition, selected_intake
 from app.services.graduation import assert_not_graduated
 from app.services.visibility import (
@@ -36,10 +44,16 @@ async def load_room(session: AsyncSession, room_id: int) -> Room:
     stmt = select(Room).where(Room.id == room_id)
     intake = selected_intake(session)
     if intake is not None:
-        stmt = stmt.where(room_in_expedition(intake, session.info["expedition_viewer"]))
+        scope = room_in_expedition(intake, session.info["expedition_viewer"])
+        if "chat_access" in session.info:
+            scope = ~Room.is_personal | scope
+        stmt = stmt.where(scope)
     room = await session.scalar(stmt)
     if room is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Room not found")
+    access = session.info.get("chat_access")
+    if isinstance(access, ChatAccess):
+        assert_room_scope(room, access)
     return room
 
 
@@ -73,6 +87,10 @@ async def assert_room_access(
     и админов (ARG-117) — оба чека независимы друг от друга.
     """
     membership = await session.get(RoomMember, (room.id, user.id))
+    access = await chat_access(session, user)
+    if access is not None and not room.is_personal:
+        await assert_scoped_room_access(session, room, membership, access)
+        return membership
     if (
         room.type in {"dm", "group"}
         and not room.torch_scope
@@ -130,12 +148,25 @@ async def dm_write_allowed(session: AsyncSession, room: Room, user: User) -> boo
     `torch_scope`-dm (заявка в «Факел», ARG-158) ранговым каскадом не гейтится
     вовсе: у выпускника он не имеет смысла (docs/TORCH.md), а вся точка заявки —
     дать написать назначенному админу."""
-    if (
-        room.type != "dm"
-        or room.torch_scope
-        or user.role == "admin"
-        or room.dm_unlocked_by_admin
-    ):
+    if room.type != "dm" or room.torch_scope or room.dm_unlocked_by_admin:
+        return True
+    access = await chat_access(session, user)
+    if access is not None:
+        if access.can_administer:
+            return True
+        peer = await _dm_peer(session, room, user)
+        if peer is None:
+            return True
+        contacts, scoped_ranks = await expedition_contacts(session, access.expedition_id)
+        candidate = contacts.get(peer.id)
+        if candidate is not None:
+            if not candidate.is_admin or candidate.is_navigator:
+                return True
+        elif peer.role != "admin":
+            return True
+        rank = scoped_ranks.get(access.plan_id, 0) if access.plan_id is not None else 0
+        return can_message_admin(rank, scoped_ranks)
+    if user.role == "admin":
         return True
     peer = await _dm_peer(session, room, user)
     if peer is None or peer.role != "admin" or peer.is_navigator:
@@ -144,19 +175,21 @@ async def dm_write_allowed(session: AsyncSession, room: Room, user: User) -> boo
     return can_message_admin(user_rank(user, ranks), ranks)
 
 
-def unlock_dm_by_admin_message(room: Room, user: User) -> None:
+async def unlock_dm_by_admin_message(session: AsyncSession, room: Room, user: User) -> None:
     """Вызывать при отправке (и пересылке) сообщения — до `session.flush()`.
 
     Не-навигатор-админ, написавший в dm первым, снимает одностороннее
     ограничение для собеседника навсегда (пока не появится обратный механизм
     «заблокировать снова» — сейчас его нет). Идемпотентно: повторные вызовы на
     уже разблокированной комнате не делают лишнего UPDATE."""
-    if (
-        room.type == "dm"
-        and user.role == "admin"
-        and not user.is_navigator
-        and not room.dm_unlocked_by_admin
-    ):
+    if room.type != "dm" or room.dm_unlocked_by_admin:
+        return
+    access = await chat_access(session, user)
+    can_unlock = (
+        user.role == "admin" and not user.is_navigator if access is None
+        else access.can_administer and not access.capabilities.is_navigator
+    )
+    if can_unlock:
         room.dm_unlocked_by_admin = True
 
 
@@ -226,12 +259,21 @@ async def assert_can_write(
     отклик на уже видимый. Вызывающая сторона обязана передавать `reaction=True`
     ТОЛЬКО из ручек реакций (`add_reaction`/`remove_reaction`), не из отправки
     сообщений."""
-    if user.graduated_at is not None and not (reaction and room.is_news):
+    access = await chat_access(session, user)
+    graduated_at = user.graduated_at if access is None or room.is_personal else access.graduated_at
+    graduation_applies = access is None or room.is_personal or not access.can_administer
+    if graduation_applies and graduated_at is not None and not (reaction and room.is_news):
         torch_available = room.torch_scope and not await is_torch_hidden(session, user)
         if not torch_available:
             peer = await _dm_peer(session, room, user) if room.type == "dm" else None
-            if peer is None or not is_intake_navigator(user, peer):
-                assert_not_graduated(user)
+            if access is None or room.is_personal:
+                if peer is None or not is_intake_navigator(user, peer):
+                    assert_not_graduated(user)
+            else:
+                contacts, _ = await expedition_contacts(session, access.expedition_id)
+                contact = contacts.get(peer.id) if peer else None
+                if contact is None or not contact.is_navigator:
+                    raise HTTPException(403, "Graduated participants cannot write here")
     if not await dm_write_allowed(session, room, user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -265,6 +307,13 @@ async def assert_peer_visible(
     if torch:
         assert_torch_peer_visible(peer)
         return
+    access = await chat_access(session, current_user)
+    if access is not None:
+        contacts, ranks = await expedition_contacts(session, access.expedition_id)
+        candidate = contacts.get(peer.id)
+        if candidate is None or not can_contact(access, candidate, ranks):
+            raise HTTPException(403, "User is outside your visible circle")
+        return
     if current_user.role == "admin":
         return
     ranks = await cohort_plan_ranks(session, current_user.intake_id)
@@ -274,14 +323,16 @@ async def assert_peer_visible(
         )
 
 
-def assert_can_pin(room: Room, user: User, membership: RoomMember | None) -> None:
+async def assert_can_pin(
+    session: AsyncSession, room: Room, user: User, membership: RoomMember | None,
+) -> None:
     """Право закрепления (SPEC §4.7): owner комнаты / admin, с учётом типа комнаты.
 
     Вызывать ПОСЛЕ `assert_room_access` (членство уже проверено). platform-admin —
     всегда; group — только owner; dm — любой из двух участников (owner-роли нет, оба
     равны); канал и прочее для не-admin — 403.
     """
-    if user.role == "admin":
+    if await room_admin(session, room, user):
         return
     if room.type == "group" and membership is not None and membership.role_in_room == "owner":
         return
@@ -358,17 +409,25 @@ async def get_or_create_dm(
     peer = await session.get(User, peer_id)
     if peer is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Peer user not found")
-    await assert_peer_visible(session, current, peer, torch=torch)
-    graduate_navigator_dm = current.graduated_at is not None and is_intake_navigator(
-        current, peer,
-    )
-    if not torch and current.role != "admin" and not graduate_navigator_dm:
-        assert_not_graduated(current)
-
+    access = await chat_access(session, current)
     dm_key = dm_key_for(current.id, peer_id)
     existing = (
         await session.execute(select(Room).where(Room.dm_key == dm_key))
     ).scalar_one_or_none()
+    if access is not None and existing is not None and not torch:
+        if await session.get(RoomMember, (existing.id, current.id)) is not None:
+            return existing, False
+
+    await assert_peer_visible(session, current, peer, torch=torch)
+    graduate_navigator_dm = current.graduated_at is not None and is_intake_navigator(current, peer)
+    if access is not None and not torch:
+        contacts, _ = await expedition_contacts(session, access.expedition_id)
+        candidate = contacts.get(peer.id)
+        if access.graduated_at is not None and not (candidate and candidate.is_navigator):
+            raise HTTPException(403, "Graduated participants can only contact their navigator")
+    elif not torch and current.role != "admin" and not graduate_navigator_dm:
+        assert_not_graduated(current)
+
     if existing is not None:
         # dm_key переживает смену тарифа: понижение подчищает членство одной из
         # сторон (resync_dm_memberships_after_plan_change, см. ROOMS.md "Tariff
@@ -391,13 +450,13 @@ async def get_or_create_dm(
         if torch and not existing.torch_scope:
             existing.torch_scope = True
             existing.intake_id = None
-        elif graduate_navigator_dm and not existing.torch_scope:
+        elif access is None and graduate_navigator_dm and not existing.torch_scope:
             existing.intake_id = current.intake_id
         await session.flush()
         return existing, False
 
     room_intake_id = None
-    if not torch:
+    if not torch and access is None:
         if current.role == "admin":
             if peer.role != "admin":
                 room_intake_id = peer.intake_id
@@ -410,15 +469,16 @@ async def get_or_create_dm(
         intake_id=room_intake_id,
         torch_scope=torch,
     )
-    session.add(room)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            session.add(room)
+            await session.flush()
     except IntegrityError:
-        # Гонка: кто-то создал тот же dm параллельно — вернуть существующую.
-        await session.rollback()
-        existing = (
-            await session.execute(select(Room).where(Room.dm_key == dm_key))
-        ).scalar_one()
+        existing = await session.scalar(select(Room).where(Room.dm_key == dm_key))
+        if existing is None:
+            raise
+        if access is not None:
+            await assert_room_access(session, existing, current)
         return existing, False
 
     session.add_all(

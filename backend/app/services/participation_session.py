@@ -181,3 +181,16 @@ async def require_participation_context(
     if row.access_snapshot != asdict(current):
         raise _stale_context()
     return current
+
+
+async def verify_participation_revision(
+    session: AsyncSession, *, user_id: int, sid: str, expected_revision: str | None,
+) -> ExpeditionCapabilities:
+    """Verify a selected session, including sessions with no expedition selected."""
+    row = await _locked_session(session, user_id, sid, shared=True)
+    if row is None or row.revision != expected_revision:
+        raise _stale_context()
+    current = await _current_capabilities(session, row)
+    if row.access_snapshot != asdict(current):
+        raise _stale_context()
+    return current

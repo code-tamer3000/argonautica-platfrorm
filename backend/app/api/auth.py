@@ -28,6 +28,7 @@ from app.models.user import User
 from app.schemas.auth import (
     AvailableParticipationOut,
     ChangePasswordRequest,
+    CommunicationsContextOut,
     LoginRequest,
     LogoutRequest,
     MeOut,
@@ -41,6 +42,7 @@ from app.schemas.auth import (
 )
 from app.schemas.user import ProfileUpdateRequest, UserOut
 from app.services.auth import issue_token_pair, refresh_is_valid, revoke_refresh
+from app.services.chat_access import load_chat_access
 from app.services.expedition_access import list_accessible_expeditions
 from app.services.limbo import resolve_limbo
 from app.services.media import presign_asset_urls
@@ -180,10 +182,18 @@ async def read_participations(
     legacy_revision = await sync_legacy_participation(
         session, user=user, sid=sid, expedition_id=data.participation.capabilities.expedition_id
     )
+    communications = None
+    if settings.expedition_communications_enabled:
+        context = await get_participation_context(session, user=user, sid=sid)
+        access = await load_chat_access(session, user, context.capabilities)
+        communications = CommunicationsContextOut(
+            can_create_groups=access.can_create_groups, graduated_at=access.graduated_at,
+        )
     return ParticipationListOut(
         available_participations=data.available_participations,
         participation=data.participation,
         legacy_revision=legacy_revision,
+        communications=communications,
     )
 
 

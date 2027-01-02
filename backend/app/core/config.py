@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     # Scoped tariff UI is enabled on staging and during the coordinated cutover.
     expedition_plan_admin_enabled: bool = False
     expedition_enrollment_enabled: bool = False
+    expedition_communications_enabled: bool = False
 
     # --- Intake-бот: ссылка «Забыли пароль?» на экране логина (ARG-167) ---
     # Username бота без @ (например, argonautica_intake_bot). Пусто -> ссылка на логине

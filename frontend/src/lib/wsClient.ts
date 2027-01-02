@@ -1,6 +1,6 @@
 // Реконнектящийся WebSocket-клиент (обязателен: blue-green рвёт сокеты).
 // Слой доставки: переподписка комнат после реконнекта, heartbeat-ping, листенеры событий.
-import { expeditionRevision } from './apiClient'
+import { EXPEDITION_CONTEXT_CHANGED, expeditionRevision, participationRevision } from './apiClient'
 import { getAccessToken } from './tokens'
 import type { WsEvent } from './types'
 
@@ -169,6 +169,7 @@ class WsClient {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     const params = new URLSearchParams({ token })
     if (expeditionRevision) params.set('expedition', expeditionRevision)
+    if (participationRevision) params.set('participation', participationRevision)
     const ws = new WebSocket(`${proto}://${location.host}/ws?${params}`)
     this.ws = ws
 
@@ -196,13 +197,17 @@ class WsClient {
         // мусор — игнорируем
       }
     }
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       if (this.ws !== ws) return
       this.ws = null
       this.clearTimers()
       this.setStatus(this.shouldRun ? 'connecting' : 'closed')
       this.setLive(true)
       if (!this.shouldRun) return
+      if (event.code === 1008 && participationRevision) {
+        window.dispatchEvent(new Event(EXPEDITION_CONTEXT_CHANGED))
+        return
+      }
       const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 15_000)
       this.reconnectAttempts += 1
       this.reconnectTimer = window.setTimeout(() => this.connect(), delay)

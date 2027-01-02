@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     SmallInteger,
     Text,
     func,
@@ -113,6 +114,23 @@ class RoomPlan(Base):
     plan_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("plans.id"), primary_key=True
     )
+
+
+class RoomExpeditionPlan(Base):
+    """Scoped tariff links for live rooms during the schema expansion."""
+
+    __tablename__ = "room_expedition_plans"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("plan_id", "expedition_id"),
+            ("commerce.plans.id", "commerce.plans.expedition_id"),
+        ),
+    )
+
+    room_id: Mapped[int] = mapped_column(ForeignKey("rooms.id", ondelete="CASCADE"),
+                                         primary_key=True)
+    plan_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    expedition_id: Mapped[int] = mapped_column(BigInteger)
 
 
 class RoomMember(Base):

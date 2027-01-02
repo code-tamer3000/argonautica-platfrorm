@@ -12,7 +12,12 @@ from app.models.user import User
 from app.schemas.message import MessageOut, PinnedOut
 from app.services.message_output import build_viewer_messages, load_message_output
 from app.services.messages import load_live_message
-from app.services.rooms import assert_can_pin, assert_can_write, assert_room_access, load_room
+from app.services.rooms import (
+    assert_can_pin,
+    assert_can_write,
+    assert_room_access,
+    load_room,
+)
 from app.ws import schemas as ws_schemas
 from app.ws.pubsub import publish_room_event
 
@@ -45,7 +50,7 @@ async def pin_message(
     room = await load_room(session, room_id)
     membership = await assert_room_access(session, room, current_user)
     await assert_can_write(session, room, current_user)
-    assert_can_pin(room, current_user, membership)
+    await assert_can_pin(session, room, current_user, membership)
 
     message = await load_live_message(session, room_id, message_id)
 
@@ -82,7 +87,7 @@ async def unpin_message(
     room = await load_room(session, room_id)
     membership = await assert_room_access(session, room, current_user)
     await assert_can_write(session, room, current_user)
-    assert_can_pin(room, current_user, membership)
+    await assert_can_pin(session, room, current_user, membership)
 
     pin = await session.get(PinnedMessage, (room_id, message_id))
     if pin is None:

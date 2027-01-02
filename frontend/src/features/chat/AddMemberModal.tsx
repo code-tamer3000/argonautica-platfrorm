@@ -8,7 +8,7 @@ import { Spinner } from '../../components/Spinner'
 import { contactPlanKey, groupPreOrdered } from '../../lib/planGroups'
 import { toast } from '../../stores/toast'
 import { useUiStore } from '../../stores/ui'
-import { useAuth } from '../auth/AuthContext'
+import { useChatUser } from '../app/ExpeditionSelect'
 import styles from './chat.module.css'
 
 interface Props {
@@ -24,7 +24,7 @@ interface Props {
 // Один клик — один участник (POST /rooms/{id}/members идемпотентен, но добавление
 // пачкой за раз в эту задачу не входит, см. «Границы» ARG-154).
 export function AddMemberModal({ roomId, existingMemberIds, torch = false, onClose }: Props) {
-  const { user: me } = useAuth()
+  const me = useChatUser()
   const adminCurrentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
   const { data: regularContacts, isLoading: regularLoading } = useContacts(
     me?.role === 'admin' ? adminCurrentIntakeId : undefined,

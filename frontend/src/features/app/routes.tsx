@@ -36,6 +36,7 @@ import { SupportScreen } from '../support/SupportScreen'
 import { TorchLocked } from './TorchLocked'
 import type { NavBadges } from './useNavBadges'
 import { findNewsRoom } from './newsRoom'
+import { useChatUser } from './ExpeditionSelect'
 import { useAccessContext, type Access } from './RequireAccess'
 
 // Раздел «Генные ключи» тянет 64 markdown-файла — держим его в отдельном чанке,
@@ -83,9 +84,14 @@ function useIsNewsRoom(): boolean {
 // и прячет их (ChatLayout.hideRoomList), оставляя только саму новость. Гейт не
 // влияет на видимость пункта нава (isRouteVisible/Access) — раздел просто
 // открывается сам в день старта.
-function withCohortGate(makeComponent: (opts: { newsOnly: boolean }) => ReactNode) {
+function withCohortGate(
+  makeComponent: (opts: { newsOnly: boolean }) => ReactNode,
+  communication = false,
+) {
   return function CohortGated() {
-    const { user } = useAuth()
+    const auth = useAuth()
+    const chatUser = useChatUser()
+    const user = communication ? chatUser : auth.user
     const isNewsRoom = useIsNewsRoom()
     const startsOn = user?.intake_starts_on ?? null
     // Админам заглушку не показываем: им нужен доступ к чатам и календарю до старта потока.
@@ -215,19 +221,19 @@ export const routes: RouteEntry[] = [
         !(newsRoomId != null && openId === newsRoomId)
       )
     },
-    Component: withCohortGate(({ newsOnly }) => <ChatLayout tab="chats" hideRoomList={newsOnly} />),
+    Component: withCohortGate(({ newsOnly }) => <ChatLayout tab="chats" hideRoomList={newsOnly} />, true),
     children: [
       {
         path: '/chats/:roomId',
-        Component: withCohortGate(({ newsOnly }) => <ChatLayout tab="chats" hideRoomList={newsOnly} />),
+        Component: withCohortGate(({ newsOnly }) => <ChatLayout tab="chats" hideRoomList={newsOnly} />, true),
       },
       {
         path: '/diaries',
-        Component: withCohortGate(({ newsOnly }) => <ChatLayout tab="channels" hideRoomList={newsOnly} />),
+        Component: withCohortGate(({ newsOnly }) => <ChatLayout tab="channels" hideRoomList={newsOnly} />, true),
       },
       {
         path: '/diaries/:roomId',
-        Component: withCohortGate(({ newsOnly }) => <ChatLayout tab="channels" hideRoomList={newsOnly} />),
+        Component: withCohortGate(({ newsOnly }) => <ChatLayout tab="channels" hideRoomList={newsOnly} />, true),
       },
     ],
   },

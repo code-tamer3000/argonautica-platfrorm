@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   api, ApiError, EXPEDITION_CONTEXT_CHANGED, http, isNetworkError, setExpeditionRevision,
 } from '../../lib/apiClient'
@@ -7,6 +7,7 @@ import { compactIntakeLabel, intakeLabel, intakeTitle } from '../../lib/intakes'
 import { persistQueryCache, restoreQueryCache } from '../../lib/queryPersist'
 import { toast } from '../../stores/toast'
 import { useUiStore } from '../../stores/ui'
+import { useAuth } from '../auth/AuthContext'
 import styles from './appshell.module.css'
 
 interface ParticipationList {
@@ -23,9 +24,11 @@ interface ParticipationList {
       can_administer: boolean
       can_review_cabin: boolean
       is_participant: boolean
+      is_navigator: boolean
     }
   }
   legacy_revision: string | null
+  communications?: { can_create_groups: boolean; graduated_at: string | null } | null
 }
 
 type ParticipationState =
@@ -47,6 +50,27 @@ export function useParticipation() {
   const context = useContext(Selection)
   if (!context) throw new Error('Participation gate is missing')
   return context
+}
+
+export function useChatUser() {
+  const { user } = useAuth()
+  const { state } = useParticipation()
+  const data = state.status === 'ready' ? state.data : null
+  return useMemo(() => {
+    const communications = data?.communications
+    if (!user || !data || !communications) return user
+    const capabilities = data.participation.capabilities
+    const expedition = data.available_participations.find((e) => e.id === capabilities.expedition_id)
+    return {
+      ...user,
+      role: capabilities.can_administer ? 'admin' as const : 'participant' as const,
+      intake_id: capabilities.expedition_id,
+      intake_starts_on: expedition?.starts_on ?? null,
+      is_navigator: capabilities.is_navigator,
+      can_create_groups: communications.can_create_groups,
+      graduated_at: communications.graduated_at,
+    }
+  }, [data, user])
 }
 
 function leaveOpenObject() {
@@ -112,7 +136,7 @@ export function ExpeditionGate({ accountId, children }: { accountId: number; chi
       if (!offline) remember(data)
       const id = data.participation.capabilities.expedition_id
       const scope = [cacheKey, id ?? 'none', data.participation.revision, data.legacy_revision].join('.')
-      setExpeditionRevision(data.legacy_revision)
+      setExpeditionRevision(data.legacy_revision, data.participation.revision)
       useUiStore.getState().setAdminCurrentIntakeId(data.legacy_revision ? id : null)
       qc.clear()
       await restoreQueryCache(qc, scope, () => active).catch(() => {})

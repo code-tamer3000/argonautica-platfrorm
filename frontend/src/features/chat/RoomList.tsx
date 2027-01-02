@@ -11,7 +11,7 @@ import { useIsOfflineEmpty } from '../../hooks/useOfflineEmpty'
 import type { PublicUserOut, RoomOut } from '../../lib/types'
 import { useUiStore } from '../../stores/ui'
 import { useNavBadges } from '../app/useNavBadges'
-import { useAuth } from '../auth/AuthContext'
+import { useChatUser, useParticipation } from '../app/ExpeditionSelect'
 import styles from './chat.module.css'
 import { NewChatModal } from './NewChatModal'
 import { NewGroupModal } from './NewGroupModal'
@@ -68,7 +68,7 @@ interface Props {
 export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
   const { data: rooms, isLoading, isError, dataUpdatedAt } = useRooms()
   const users = useUsersMap()
-  const { user: me } = useAuth()
+  const me = useChatUser()
   const dmPeers = useUiStore((s) => s.dmPeers)
   const online = useUiStore((s) => s.online)
   // «Текущая экспедиция» (ARG-104): для admin список каналов виден БЕЗ серверного
@@ -76,18 +76,21 @@ export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
   // выбранной экспедиции + общих каналов, тот же контекст, что в Задачи/КБ. Для
   // остального участника ничего не меняет: его rooms и так уже отфильтрованы
   // сервером. Выбирается ОДИН раз в /admin/expeditions, здесь только читаем.
-  const currentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
+  const legacyIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
+  const { state } = useParticipation()
+  const scoped = state.status === 'ready' && !!state.data.communications
+  const currentIntakeId = scoped ? me?.intake_id ?? null : legacyIntakeId
   const isAdmin = me?.role === 'admin'
   const roomIntakeId = isAdmin ? currentIntakeId : me?.intake_id ?? null
   // Чужие личные дневники несут intake_id владельца НЕ на самой комнате (та колонка
   // у personal-комнат всегда NULL, см. docs/DATA_MODEL.md) — резолвим поток через
   // admin-ручку /api/admin/users. enabled=isAdmin: для обычного участника не стреляем
   // запросом вовсе (эндпоинт всё равно 403 для не-admin).
-  const adminUsers = useAdminUsersMap(isAdmin)
+  const adminUsers = useAdminUsersMap(isAdmin && !scoped)
   const { data: plans = [] } = usePlans()
   const [q, setQ] = useState('')
   const [modal, setModal] = useState<'chat' | 'group' | null>(null)
-  const badges = useNavBadges()
+  const badges = useNavBadges(true)
 
   const { dms, groups, pinnedChannels, diaryGroups, otherChannels } = useMemo(() => {
     const list = rooms ?? []
@@ -99,7 +102,7 @@ export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
     // из списка каналов его исключаем, чтобы не дублировать.
     const channels = filtered.filter((room) =>
       room.type === 'channel' && !room.is_news &&
-      isRoomInIntake(room, isAdmin ? currentIntakeId : null, me?.id, adminUsers),
+      (scoped || isRoomInIntake(room, isAdmin ? currentIntakeId : null, me?.id, adminUsers)),
     )
 
     // Закреплённые сверху: собственный личный канал.
@@ -118,7 +121,7 @@ export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
     dms = [...dms].sort(byPin)
     groups = [...groups].sort(byPin)
     const inRoomIntake = (room: RoomOut) =>
-      isRoomInIntake(room, roomIntakeId, me?.id, adminUsers)
+      scoped || isRoomInIntake(room, roomIntakeId, me?.id, adminUsers)
     dms = dms.filter(inRoomIntake)
     groups = groups.filter(inRoomIntake)
 
@@ -136,7 +139,7 @@ export function RoomList({ tab, onTabChange, selectedId, onSelect }: Props) {
       diaryGroups: groupDiariesByPlan(otherPersonal, plans, isAdmin),
       otherChannels: otherRegular,
     }
-  }, [rooms, q, dmPeers, users, me, isAdmin, roomIntakeId, currentIntakeId, adminUsers, plans, tab])
+  }, [rooms, q, dmPeers, users, me, isAdmin, roomIntakeId, currentIntakeId, adminUsers, plans, tab, scoped])
 
   const chatsEmpty = dms.length === 0 && groups.length === 0
   const channelsEmpty =

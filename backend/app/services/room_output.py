@@ -17,6 +17,8 @@ class RoomReadData:
     peer_id: int | None = None
     peer: User | None = None
     dm_write_locked: bool = False
+    scoped_dm: bool = False
+    peer_is_scoped_navigator: bool = False
 
 
 def build_room_out(
@@ -38,7 +40,10 @@ def build_room_out(
     if room.type == "dm":
         item.peer_id = data.peer_id
         item.dm_write_locked = data.dm_write_locked
-        if data.peer is not None and viewer is not None:
+        if data.scoped_dm:
+            item.intake_id = None
+            item.peer_is_intake_navigator = data.peer_is_scoped_navigator
+        elif data.peer is not None and viewer is not None:
             item.peer_intake_id = data.peer.intake_id
             item.peer_is_intake_navigator = is_intake_navigator(viewer, data.peer)
     return item

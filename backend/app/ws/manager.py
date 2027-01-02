@@ -7,11 +7,14 @@
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import WebSocket
+from fastapi import HTTPException, WebSocket
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionLocal
 from app.models.intake import ExpeditionSession
 from app.models.user import User
+from app.services.chat_access import chat_access
+from app.services.rooms import assert_room_access, load_room
 
 
 class Conn:
@@ -27,9 +30,50 @@ class Conn:
         # смена тарифа посреди сессии подхватится на переподключении, не раньше.
         self.is_cheap_tariff = is_cheap_tariff
 
-    async def send_json(self, payload: dict[str, Any]) -> bool:
-        """Отправить событие. False, если сокет умер (вызывающий снимет соединение)."""
+    async def refresh_scoped_user(self, session: AsyncSession) -> User:
+        user = await session.get(User, self.user.id)
+        if user is None or user.must_change_password or user.survey_required:
+            raise HTTPException(403, "Account unavailable")
+        session.info["chat_credentials"] = self.websocket.state.chat_credentials
+        access = await chat_access(session, user)
+        if access is not None:
+            self.is_cheap_tariff = access.cheap_tariff
+        sid = self.websocket.state.expedition_sid
+        if sid:
+            legacy = await session.get(ExpeditionSession, sid)
+            if legacy and legacy.user_id == user.id:
+                session.info.update(
+                    expedition_intake_id=legacy.intake_id, expedition_viewer=user.id,
+                )
+        return user
+
+    @property
+    def scoped(self) -> bool:
+        return getattr(self.websocket.state, "chat_credentials", None) is not None
+
+    async def send_json(
+        self, payload: dict[str, Any], *, room_id: int | None = None,
+        per_conn: Callable[["Conn"], dict[str, Any]] | None = None,
+    ) -> bool:
+        """Check room fanout against live rights; return false for a closed socket."""
         try:
+            if self.scoped:
+                async with SessionLocal() as session:
+                    try:
+                        user = await self.refresh_scoped_user(session)
+                    except HTTPException:
+                        await self.websocket.close(code=1008)
+                        return False
+                    if room_id is not None:
+                        try:
+                            room = await load_room(session, room_id)
+                            await assert_room_access(session, room, user)
+                        except HTTPException:
+                            manager.unsubscribe(self, room_id)
+                            return True
+                    await self.websocket.send_json(per_conn(self) if per_conn else payload)
+                    return True
+
             sid = getattr(self.websocket.state, "expedition_sid", None)
             if sid:
                 async with SessionLocal() as session:
@@ -38,7 +82,7 @@ class Conn:
                     if revision != self.websocket.state.expedition_revision:
                         await self.websocket.close(code=1008)
                         return False
-            await self.websocket.send_json(payload)
+            await self.websocket.send_json(per_conn(self) if per_conn else payload)
             return True
         except Exception:
             return False
@@ -94,14 +138,17 @@ class ConnectionManager:
         построить его индивидуально по получателю (напр. убрать/подменить поле для
         дешёвого тарифа). Без него поведение как раньше — один и тот же payload."""
         for conn in list(self._rooms.get(room_id, ())):
-            out = per_conn(conn) if per_conn is not None else payload
-            if not await conn.send_json(out):
+            if room_id not in conn.subscribed:
+                continue
+            if not await conn.send_json(payload, room_id=room_id, per_conn=per_conn):
                 self.unregister(conn)
 
     async def fanout_user(self, user_id: int, payload: dict[str, Any]) -> None:
         """Раздать событие всем соединениям конкретного юзера (уведомления)."""
+        notification = payload.get("notification")
+        room_id = notification.get("room_id") if isinstance(notification, dict) else None
         for conn in list(self._users.get(user_id, ())):
-            if not await conn.send_json(payload):
+            if not await conn.send_json(payload, room_id=room_id):
                 self.unregister(conn)
 
     async def broadcast(self, payload: dict[str, Any]) -> None:

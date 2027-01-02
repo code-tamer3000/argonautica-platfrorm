@@ -30,6 +30,7 @@ x-backend: &backend
     UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
     EXPEDITION_PLAN_ADMIN_ENABLED: 'true'
     EXPEDITION_ENROLLMENT_ENABLED: 'true'
+    EXPEDITION_COMMUNICATIONS_ENABLED: 'true'
   depends_on:
     - postgres
     - redis

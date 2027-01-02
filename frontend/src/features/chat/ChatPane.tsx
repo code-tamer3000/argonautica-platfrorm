@@ -15,7 +15,7 @@ import { noteRoomRendered, sampleRoomResources } from '../../lib/metrics'
 import type { MessageOut } from '../../lib/types'
 import { toast } from '../../stores/toast'
 import { useUiStore } from '../../stores/ui'
-import { useAuth } from '../auth/AuthContext'
+import { useChatUser } from '../app/ExpeditionSelect'
 import { Composer } from './Composer'
 import { DailyJournalForm } from './DailyJournalForm'
 import { ForwardPicker } from './ForwardPicker'
@@ -38,7 +38,7 @@ const subLabel = (type: string, isPersonal = false, isNews = false): string =>
   type === 'channel' ? 'Канал' : type === 'group' ? 'Группа' : 'Личный чат'
 
 export function ChatPane({ roomId, onOpenRoom, onBack }: { roomId: number; onOpenRoom?: (id: number) => void; onBack?: () => void }) {
-  const { user } = useAuth()
+  const user = useChatUser()
   const [searchParams, setSearchParams] = useSearchParams()
   const { data: rooms, isLoading: roomsLoading } = useRooms()
   const listedRoom = rooms?.find((r) => r.id === roomId)

@@ -10,6 +10,8 @@ from app.models.message import Message
 from app.models.plan import Plan
 from app.models.room import Room, RoomMember, RoomPlan
 from app.models.user import User
+from app.services.chat_access import ChatAccess, chat_access, room_tariffs
+from app.services.chat_contacts import ChatContact, expedition_contacts
 from app.services.expedition_scope import room_in_expedition, selected_intake
 from app.services.media import presign_asset_urls
 from app.services.message_reads import unread_messages
@@ -28,6 +30,10 @@ _ADMIN_OWNER_PLAN_ID = -1  # заведомо не существующий id �
 
 
 async def load_room_plan_ids(session: AsyncSession, room_id: int) -> list[int]:
+    access = session.info.get("chat_access")
+    if isinstance(access, ChatAccess):
+        _, plans = await room_tariffs(session, room_id, access.expedition_id)
+        return plans
     rows = await session.execute(
         select(RoomPlan.plan_id).where(RoomPlan.room_id == room_id).order_by(RoomPlan.plan_id)
     )
@@ -87,6 +93,7 @@ async def _load_owner_plans(
 
 
 async def _select_visible_rooms(session: AsyncSession, current_user: User) -> list[Room]:
+    access = await chat_access(session, current_user)
     member_rooms = select(RoomMember.room_id).where(
         RoomMember.user_id == current_user.id
     )
@@ -187,6 +194,14 @@ async def _select_visible_rooms(session: AsyncSession, current_user: User) -> li
     expedition_clause = (
         room_in_expedition(intake, current_user.id) if intake is not None else true()
     )
+    if access is not None:
+        channel_clause = or_(
+            and_(Room.is_personal, channel_clause, expedition_clause),
+            and_(Room.type == "channel", ~Room.is_personal),
+            Room.is_torch,
+        )
+        room_scope_clause = true()
+        expedition_clause = true()
     result = await session.execute(
         select(Room)
         .outerjoin(last_message_sq, last_message_sq.c.room_id == Room.id)
@@ -203,7 +218,19 @@ async def _select_visible_rooms(session: AsyncSession, current_user: User) -> li
         )
         .order_by(func.coalesce(last_message_sq.c.last_at, Room.created_at).desc())
     )
-    return list(result.scalars().all())
+    rooms = list(result.scalars().all())
+    if access is None:
+        return rooms
+    visible: list[Room] = []
+    for room in rooms:
+        try:
+            await assert_room_access(session, room, current_user)
+        except HTTPException as exc:
+            if exc.status_code not in (403, 404):
+                raise
+        else:
+            visible.append(room)
+    return visible
 
 
 async def _load_unread_counts(
@@ -248,6 +275,10 @@ async def _load_room_list_data(
     room_ids = [room.id for room in rooms]
     unread = await _load_unread_counts(session, room_ids, current_user)
     dm_peer_map, peers = await _load_dm_peers(session, rooms, current_user)
+    access = await chat_access(session, current_user)
+    scoped_contacts: dict[int, ChatContact] = {}
+    if access is not None and dm_peer_map:
+        scoped_contacts, _ = await expedition_contacts(session, access.expedition_id)
 
     # Одностороннее ограничение записи в dm с админом (ARG-110, часть B): пир —
     # НЕ-навигатор-админ и у смотрящего нет рангового права ему писать. Админ
@@ -274,6 +305,9 @@ async def _load_room_list_data(
             and not room.dm_unlocked_by_admin
             and not room.torch_scope
         )
+        if access is not None and room.type == "dm":
+            dm_write_locked = not await dm_write_allowed(session, room, current_user)
+        candidate = scoped_contacts.get(peer_id) if peer_id is not None else None
         # Список сохраняет пустой plan_ids, даже для каналов.
         data = RoomReadData(
             unread_count=unread.get(room.id, 0),
@@ -282,6 +316,8 @@ async def _load_room_list_data(
             peer_id=peer_id,
             peer=peer,
             dm_write_locked=dm_write_locked,
+            scoped_dm=access is not None,
+            peer_is_scoped_navigator=bool(candidate and candidate.is_navigator),
         )
         result.append((room, data))
     return result
@@ -348,6 +384,13 @@ async def load_room_detail(
         if peer_id is not None:
             peer = await session.get(User, peer_id)
 
+    access = await chat_access(session, current_user)
+    navigator = False
+    if access is not None and peer_id is not None:
+        candidates, _ = await expedition_contacts(session, access.expedition_id)
+        candidate = candidates.get(peer_id)
+        navigator = bool(candidate and candidate.is_navigator)
+
     return room, RoomReadData(
         unread_count=unread_count,
         plan_ids=plan_ids,
@@ -356,4 +399,6 @@ async def load_room_detail(
         peer_id=peer_id,
         peer=peer,
         dm_write_locked=dm_write_locked,
+        scoped_dm=access is not None,
+        peer_is_scoped_navigator=navigator,
     )

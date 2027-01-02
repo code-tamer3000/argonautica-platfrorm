@@ -9,7 +9,7 @@ import { Spinner } from '../../components/Spinner'
 import { contactPlanKey, groupPreOrdered } from '../../lib/planGroups'
 import { toast } from '../../stores/toast'
 import { useUiStore } from '../../stores/ui'
-import { useAuth } from '../auth/AuthContext'
+import { useChatUser } from '../app/ExpeditionSelect'
 import styles from './chat.module.css'
 
 interface Props {
@@ -21,7 +21,7 @@ interface Props {
 }
 
 export function NewGroupModal({ onClose, onCreated, torch = false }: Props) {
-  const { user: me } = useAuth()
+  const me = useChatUser()
   const adminCurrentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
   const { data: regularContacts, isLoading: regularLoading } = useContacts(
     me?.role === 'admin' ? adminCurrentIntakeId : undefined,

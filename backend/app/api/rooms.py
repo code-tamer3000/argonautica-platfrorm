@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, require_admin
+from app.api.deps import get_current_active_user
 from app.db.session import get_session
 from app.models.room import Room, RoomMember
 from app.models.user import User
@@ -80,11 +80,11 @@ async def get_room(
 async def update_channel(
     room_id: int,
     body: UpdateChannelRequest,
-    current_admin: Annotated[User, Depends(require_admin)],
+    current_admin: Annotated[User, Depends(get_current_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> RoomOut:
     """Править канал: название, привязка к потоку/тарифам (ARG-96). Только channel."""
-    return await room_management.update_channel(session, room_id, body)
+    return await room_management.update_channel(session, room_id, body, current_admin)
 
 
 @router.patch("/{room_id}/avatar", response_model=RoomOut)
@@ -126,12 +126,14 @@ async def update_group_name(
 async def update_group_readonly(
     room_id: int,
     body: UpdateGroupReadonlyRequest,
-    current_admin: Annotated[User, Depends(require_admin)],
+    current_admin: Annotated[User, Depends(get_current_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> RoomOut:
     """Включить/выключить режим «только чтение» для группы (ARG-142). Только
     platform admin — владелец группы этим управлять не может."""
-    return await room_management.update_group_readonly(session, room_id, body.is_readonly)
+    return await room_management.update_group_readonly(
+        session, room_id, body.is_readonly, current_admin,
+    )
 
 
 @router.get("/{room_id}/members", response_model=list[MemberOut])

@@ -163,12 +163,13 @@ export const adminAssignmentsKey = (id: number) => ['tasks', id, 'assignments'] 
 
 // --- Список / деталь ---
 
-export function useTasks() {
+export function useTasks(enabled = true) {
   // «Текущая экспедиция» админа (ARG-168): сервер учитывает intake_id только для админа.
   const { user } = useAuth()
   const current = useUiStore((s) => s.adminCurrentIntakeId)
   const intakeId = user?.role === 'admin' ? current : null
   return useQuery({
+    enabled,
     queryKey: [...tasksKey, 'list', intakeId] as const,
     queryFn: () =>
       http.get<TaskListOut>(intakeId != null ? `/api/tasks?intake_id=${intakeId}` : '/api/tasks'),
