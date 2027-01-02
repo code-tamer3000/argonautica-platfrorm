@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.domain_catalog import ExpeditionPlan
@@ -22,6 +22,7 @@ class ChatAccess:
     plan_id: int | None
     graduated_at: datetime | None
     cheap_tariff: bool
+    can_create_groups: bool
 
     @property
     def expedition_id(self) -> int | None:
@@ -45,17 +46,35 @@ async def chat_access(session: AsyncSession, user: User) -> ChatAccess | None:
     capabilities = await verify_participation_revision(
         session, user_id=user.id, sid=sid, expected_revision=revision,
     )
+    access = await load_chat_access(session, user, capabilities)
+    session.info["chat_access"] = access
+    return access
+
+
+async def load_chat_access(
+    session: AsyncSession, user: User, capabilities: ExpeditionCapabilities,
+) -> ChatAccess:
     profile, plan_name = (await session.execute(
         select(Participant, ExpeditionPlan.name)
         .outerjoin(ExpeditionPlan, ExpeditionPlan.id == Participant.plan_id)
         .where(Participant.membership_id == capabilities.membership_id)
     )).one_or_none() or (None, None)
-    access = ChatAccess(
+    can_create_groups = capabilities.can_administer
+    if profile is not None and not can_create_groups:
+        scoped_grant = await session.scalar(text("""
+            SELECT can_create_groups FROM expeditions.participant_access
+            WHERE membership_id = :membership_id
+        """), {"membership_id": profile.membership_id})
+        can_create_groups = (
+            bool(scoped_grant) if scoped_grant is not None
+            else user.can_create_groups if capabilities.expedition_id == user.intake_id
+            else True
+        )
+    return ChatAccess(
         capabilities, profile.plan_id if profile else None,
         profile.graduated_at if profile else None, plan_name == CHEAP_TARIFF_NAME,
+        can_create_groups,
     )
-    session.info["chat_access"] = access
-    return access
 
 
 def assert_room_scope(room: Room, access: ChatAccess) -> None:

@@ -7,7 +7,7 @@ import { Spinner } from '../../components/Spinner'
 import { contactPlanKey, groupPreOrdered } from '../../lib/planGroups'
 import type { PublicUserOut } from '../../lib/types'
 import { useUiStore } from '../../stores/ui'
-import { useAuth } from '../auth/AuthContext'
+import { useChatUser } from '../app/ExpeditionSelect'
 import { UserProfileModal } from './UserProfileModal'
 import styles from './chat.module.css'
 
@@ -20,7 +20,7 @@ interface Props {
 }
 
 export function NewChatModal({ onClose, onOpenDm, torch = false }: Props) {
-  const { user: me } = useAuth()
+  const me = useChatUser()
   // Админ листает контакты выбранного потока (сессионный фильтр AdminLayout, не
   // новое ограничение) — участнику сервер параметр молча игнорирует (ARG-110).
   const adminCurrentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)

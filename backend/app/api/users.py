@@ -96,7 +96,9 @@ async def list_contacts(
         visible = [
             contact for user_id, contact in contacts.items()
             if user_id != current_user.id and can_contact(access, contact, scoped_ranks)
-            and (not navigators_only or contact.is_navigator)
+            and (
+                (not navigators_only and access.graduated_at is None) or contact.is_navigator
+            )
         ]
         visible.sort(key=lambda c: (
             c.sort_group, scoped_ranks.get(c.plan_id, 0) if c.plan_id is not None else 0,

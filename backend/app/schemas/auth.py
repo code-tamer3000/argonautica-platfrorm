@@ -1,5 +1,5 @@
 """Pydantic-схемы аутентификации."""
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -71,8 +71,14 @@ class ParticipationsOut(BaseModel):
     participation: ParticipationContextOut
 
 
+class CommunicationsContextOut(BaseModel):
+    can_create_groups: bool
+    graduated_at: datetime | None
+
+
 class ParticipationListOut(ParticipationsOut):
     legacy_revision: str | None
+    communications: CommunicationsContextOut | None = None
 
 
 class ParticipationSelection(BaseModel):

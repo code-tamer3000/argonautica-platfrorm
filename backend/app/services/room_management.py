@@ -144,8 +144,8 @@ async def create_room(
                 assert_not_graduated(current_user)
             elif access is not None and access.graduated_at is not None and not access.can_administer:
                 raise HTTPException(403, "Graduated participants cannot create groups")
-        can_create_group = current_user.can_create_groups if access is None else (
-            access.can_administer or (access.capabilities.is_participant and current_user.can_create_groups)
+        can_create_group = (
+            current_user.can_create_groups if access is None else access.can_create_groups
         )
         if not body.torch and not can_create_group:
             raise HTTPException(

@@ -6,7 +6,7 @@ import { Modal } from '../../components/Overlay'
 import { Spinner } from '../../components/Spinner'
 import type { RoomOut } from '../../lib/types'
 import { useUiStore } from '../../stores/ui'
-import { useAuth } from '../auth/AuthContext'
+import { useChatUser, useParticipation } from '../app/ExpeditionSelect'
 import styles from './chat.module.css'
 import { canPostTopLevel, roomAvatarUrl, roomSubLabel, roomTitle } from './util'
 
@@ -35,7 +35,7 @@ interface Props {
  */
 export function ForwardPicker({ onPick, onClose }: Props) {
   const [q, setQ] = useState('')
-  const { user } = useAuth()
+  const user = useChatUser()
   const { data: rooms, isLoading } = useRooms()
   const users = useUsersMap()
   const dmPeers = useUiStore((s) => s.dmPeers)
@@ -47,8 +47,10 @@ export function ForwardPicker({ onPick, onClose }: Props) {
   // (см. RoomList.tsx); обычный участник — просто свой АКТИВНЫЙ intake_id, без
   // отдельного переключателя (у него и так только один «текущий»).
   const adminCurrentIntakeId = useUiStore((s) => s.adminCurrentIntakeId)
+  const { state } = useParticipation()
+  const scoped = state.status === 'ready' && !!state.data.communications
   const isAdmin = user?.role === 'admin'
-  const currentIntakeId = isAdmin ? adminCurrentIntakeId : user?.intake_id ?? null
+  const currentIntakeId = !scoped && isAdmin ? adminCurrentIntakeId : user?.intake_id ?? null
 
   const needle = q.trim().toLowerCase()
 
