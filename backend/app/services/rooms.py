@@ -18,6 +18,7 @@ from app.services.chat_access import (
     assert_room_scope,
     assert_scoped_room_access,
     chat_access,
+    room_admin,
 )
 from app.services.expedition_scope import room_in_expedition, selected_intake
 from app.services.graduation import assert_not_graduated
@@ -147,12 +148,25 @@ async def dm_write_allowed(session: AsyncSession, room: Room, user: User) -> boo
     `torch_scope`-dm (заявка в «Факел», ARG-158) ранговым каскадом не гейтится
     вовсе: у выпускника он не имеет смысла (docs/TORCH.md), а вся точка заявки —
     дать написать назначенному админу."""
-    if (
-        room.type != "dm"
-        or room.torch_scope
-        or user.role == "admin"
-        or room.dm_unlocked_by_admin
-    ):
+    if room.type != "dm" or room.torch_scope or room.dm_unlocked_by_admin:
+        return True
+    access = await chat_access(session, user)
+    if access is not None:
+        if access.can_administer:
+            return True
+        peer = await _dm_peer(session, room, user)
+        if peer is None:
+            return True
+        contacts, scoped_ranks = await expedition_contacts(session, access.expedition_id)
+        candidate = contacts.get(peer.id)
+        if candidate is not None:
+            if not candidate.is_admin or candidate.is_navigator:
+                return True
+        elif peer.role != "admin":
+            return True
+        rank = scoped_ranks.get(access.plan_id, 0) if access.plan_id is not None else 0
+        return can_message_admin(rank, scoped_ranks)
+    if user.role == "admin":
         return True
     peer = await _dm_peer(session, room, user)
     if peer is None or peer.role != "admin" or peer.is_navigator:
@@ -161,19 +175,21 @@ async def dm_write_allowed(session: AsyncSession, room: Room, user: User) -> boo
     return can_message_admin(user_rank(user, ranks), ranks)
 
 
-def unlock_dm_by_admin_message(room: Room, user: User) -> None:
+async def unlock_dm_by_admin_message(session: AsyncSession, room: Room, user: User) -> None:
     """Вызывать при отправке (и пересылке) сообщения — до `session.flush()`.
 
     Не-навигатор-админ, написавший в dm первым, снимает одностороннее
     ограничение для собеседника навсегда (пока не появится обратный механизм
     «заблокировать снова» — сейчас его нет). Идемпотентно: повторные вызовы на
     уже разблокированной комнате не делают лишнего UPDATE."""
-    if (
-        room.type == "dm"
-        and user.role == "admin"
-        and not user.is_navigator
-        and not room.dm_unlocked_by_admin
-    ):
+    if room.type != "dm" or room.dm_unlocked_by_admin:
+        return
+    access = await chat_access(session, user)
+    can_unlock = (
+        user.role == "admin" and not user.is_navigator if access is None
+        else access.can_administer and not access.capabilities.is_navigator
+    )
+    if can_unlock:
         room.dm_unlocked_by_admin = True
 
 
@@ -243,12 +259,20 @@ async def assert_can_write(
     отклик на уже видимый. Вызывающая сторона обязана передавать `reaction=True`
     ТОЛЬКО из ручек реакций (`add_reaction`/`remove_reaction`), не из отправки
     сообщений."""
-    if user.graduated_at is not None and not (reaction and room.is_news):
+    access = await chat_access(session, user)
+    graduated_at = user.graduated_at if access is None or room.is_personal else access.graduated_at
+    if graduated_at is not None and not (reaction and room.is_news):
         torch_available = room.torch_scope and not await is_torch_hidden(session, user)
         if not torch_available:
             peer = await _dm_peer(session, room, user) if room.type == "dm" else None
-            if peer is None or not is_intake_navigator(user, peer):
-                assert_not_graduated(user)
+            if access is None or room.is_personal:
+                if peer is None or not is_intake_navigator(user, peer):
+                    assert_not_graduated(user)
+            else:
+                contacts, _ = await expedition_contacts(session, access.expedition_id)
+                contact = contacts.get(peer.id) if peer else None
+                if contact is None or not contact.is_navigator:
+                    raise HTTPException(403, "Graduated participants cannot write here")
     if not await dm_write_allowed(session, room, user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -298,14 +322,16 @@ async def assert_peer_visible(
         )
 
 
-def assert_can_pin(room: Room, user: User, membership: RoomMember | None) -> None:
+async def assert_can_pin(
+    session: AsyncSession, room: Room, user: User, membership: RoomMember | None,
+) -> None:
     """Право закрепления (SPEC §4.7): owner комнаты / admin, с учётом типа комнаты.
 
     Вызывать ПОСЛЕ `assert_room_access` (членство уже проверено). platform-admin —
     всегда; group — только owner; dm — любой из двух участников (owner-роли нет, оба
     равны); канал и прочее для не-admin — 403.
     """
-    if user.role == "admin":
+    if await room_admin(session, room, user):
         return
     if room.type == "group" and membership is not None and membership.role_in_room == "owner":
         return

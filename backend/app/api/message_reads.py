@@ -2,7 +2,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import Range, insert
 from sqlalchemy.dialects.postgresql.ranges import MultiRange
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_active_user
 from app.db.session import after_commit, get_session
 from app.models.message import Message
-from app.models.room import RoomReadRanges
+from app.models.room import RoomMember, RoomReadRanges
 from app.models.user import User
 from app.schemas.message import ReadRequest, ReadStateOut, UnreadMessage, VisibleMessages
 from app.services.message_reads import unread_messages
@@ -76,9 +76,14 @@ async def mark_read(
         membership = await get_or_create_channel_membership(session, room, current_user)
 
     # Только вперёд — не откатываем назад.
-    if (membership.last_read_message_id or 0) < body.last_read_message_id:
-        membership.last_read_message_id = body.last_read_message_id
-    await session.flush()
+    await session.execute(
+        update(RoomMember)
+        .where(RoomMember.room_id == room_id, RoomMember.user_id == current_user.id)
+        .values(last_read_message_id=func.greatest(
+            RoomMember.last_read_message_id, body.last_read_message_id,
+        ))
+    )
+    await session.refresh(membership)
 
     remaining = unread_messages(current_user.id).where(Message.room_id == room_id).subquery()
     unread = (await session.execute(select(func.count()).select_from(remaining))).scalar_one()

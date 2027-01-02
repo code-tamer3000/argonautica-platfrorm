@@ -21,6 +21,7 @@ from app.services.chat_access import (
     assert_room_scope,
     chat_access,
     replace_scoped_room_tariffs,
+    room_admin,
 )
 from app.services.graduation import assert_not_graduated
 from app.services.room_output import RoomReadData, build_room_out
@@ -95,16 +96,6 @@ async def _count_owners(session: AsyncSession, room_id: int) -> int:
         .where(RoomMember.room_id == room_id, RoomMember.role_in_room == "owner")
     )
     return result.scalar_one()
-
-
-async def room_admin(session: AsyncSession, room: Room, user: User) -> bool:
-    access = await chat_access(session, user)
-    if access is None or room.is_personal:
-        return user.role == "admin"
-    assert_room_scope(room, access)
-    if room.intake_id is None and not room.torch_scope:
-        return access.capabilities.is_platform_admin
-    return access.can_administer
 
 
 async def _require_group_owner_or_admin(

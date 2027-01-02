@@ -66,6 +66,16 @@ def assert_room_scope(room: Room, access: ChatAccess) -> None:
         raise HTTPException(404, "Room not found")
 
 
+async def room_admin(session: AsyncSession, room: Room, user: User) -> bool:
+    access = await chat_access(session, user)
+    if access is None or room.is_personal:
+        return user.role == "admin"
+    assert_room_scope(room, access)
+    if room.intake_id is None and not room.torch_scope:
+        return access.capabilities.is_platform_admin
+    return access.can_administer
+
+
 async def room_tariffs(
     session: AsyncSession, room_id: int, expedition_id: int | None,
 ) -> tuple[bool, list[int]]:

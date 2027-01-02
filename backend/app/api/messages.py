@@ -12,6 +12,7 @@ from app.models.message import Message
 from app.models.user import User
 from app.schemas.message import EditMessageRequest, MessageOut, SendMessageRequest, ThreadOut
 from app.services import messages as message_service
+from app.services.chat_access import chat_access
 from app.services.message_output import build_viewer_messages, load_message_output
 from app.services.message_reads import unread_messages
 from app.services.redaction import redact_zoom_links
@@ -127,7 +128,10 @@ async def list_messages(
     # скрываем текстом-плейсхолдером — только чтение ленты, треды/пины/репост вне
     # границ задачи (см. docs/ROOMS.md). Цитата поста-анонса — тот же обход, если
     # её не маскировать так же, как исходный текст.
-    redact = room.is_news and await is_cheap_tariff(session, current_user)
+    access = await chat_access(session, current_user)
+    redact = room.is_news and (
+        await is_cheap_tariff(session, current_user) if access is None else access.cheap_tariff
+    )
     out = build_viewer_messages(messages, data)
     for item in out:
         item.unread_reply_count = unread.get(item.id, 0)

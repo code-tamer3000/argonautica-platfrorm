@@ -45,7 +45,7 @@ async def pin_message(
     room = await load_room(session, room_id)
     membership = await assert_room_access(session, room, current_user)
     await assert_can_write(session, room, current_user)
-    assert_can_pin(room, current_user, membership)
+    await assert_can_pin(session, room, current_user, membership)
 
     message = await load_live_message(session, room_id, message_id)
 
@@ -82,7 +82,7 @@ async def unpin_message(
     room = await load_room(session, room_id)
     membership = await assert_room_access(session, room, current_user)
     await assert_can_write(session, room, current_user)
-    assert_can_pin(room, current_user, membership)
+    await assert_can_pin(session, room, current_user, membership)
 
     pin = await session.get(PinnedMessage, (room_id, message_id))
     if pin is None:

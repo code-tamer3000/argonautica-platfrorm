@@ -16,6 +16,7 @@ from app.models.room import Room
 from app.models.sticker import Sticker
 from app.models.user import User
 from app.schemas.message import EditMessageRequest, MessageOut, SendMessageRequest
+from app.services.chat_access import chat_access, room_admin
 from app.services.journal import (
     intake_window_closed,
     journal_category,
@@ -90,7 +91,7 @@ async def assert_can_post(
     await assert_can_write(session, room, user)
     # Не-навигатор-админ, пишущий первым, снимает одностороннее dm-ограничение
     # собеседнику навсегда (см. unlock_dm_by_admin_message).
-    unlock_dm_by_admin_message(room, user)
+    await unlock_dm_by_admin_message(session, room, user)
 
     # Личный канал: верхнеуровневые сообщения только от владельца.
     # Thread-ответы (is_reply) разрешены всем — это «комментарии».
@@ -112,7 +113,7 @@ async def assert_can_post(
             )
 
     # Новостной канал: верхнеуровневые посты — только admin. Комментарии (треды) — все.
-    if room.is_news and user.role != "admin":
+    if room.is_news and not await room_admin(session, room, user):
         if not is_reply:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
@@ -121,7 +122,7 @@ async def assert_can_post(
 
     # Группа в режиме "только чтение" (ARG-142): композер закрыт всем, кроме
     # admin — и для верхнеуровневых сообщений, и для тред-ответов.
-    if room.is_readonly and user.role != "admin":
+    if room.is_readonly and not await room_admin(session, room, user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "This chat is read-only"
         )
@@ -289,7 +290,9 @@ async def forward_message(
         target = await load_room(session, target_room_id)
         await assert_can_post(session, target, current_user, is_reply=False)
     else:
-        if current_user.role != "admin":
+        access = await chat_access(session, current_user)
+        can_repost = current_user.role == "admin" if access is None else access.can_administer
+        if not can_repost:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN, "Only admins can repost to the news channel"
             )
@@ -305,8 +308,10 @@ async def forward_message(
         if await session.get(Intake, resolved_intake_id) is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Intake not found")
 
-        selected = session.info.get("expedition_intake_id")
-        if selected is not None and resolved_intake_id != selected:
+        selected = (
+            session.info.get("expedition_intake_id") if access is None else access.expedition_id
+        )
+        if (access is not None or selected is not None) and resolved_intake_id != selected:
             raise HTTPException(status.HTTP_409_CONFLICT, "Выберите экспедицию адресата")
         news = await ensure_news_channel(session, resolved_intake_id)
         if news is None:
@@ -480,7 +485,7 @@ async def delete_message(
 
     message = await load_live_message(session, room_id, message_id)
 
-    if message.sender_id != current_user.id and current_user.role != "admin":
+    if message.sender_id != current_user.id and not await room_admin(session, room, current_user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Cannot delete this message")
 
     message.deleted_at = datetime.now(UTC)
