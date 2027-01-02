@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.room import Room, RoomMember, RoomPlan
 from app.models.user import User
+from app.services.chat_contacts import can_contact, expedition_contacts
 from app.services.chat_access import (
     ChatAccess,
     assert_room_scope,
@@ -281,6 +282,13 @@ async def assert_peer_visible(
     if torch:
         assert_torch_peer_visible(peer)
         return
+    access = await chat_access(session, current_user)
+    if access is not None:
+        contacts, ranks = await expedition_contacts(session, access.expedition_id)
+        candidate = contacts.get(peer.id)
+        if candidate is None or not can_contact(access, candidate, ranks):
+            raise HTTPException(403, "User is outside your visible circle")
+        return
     if current_user.role == "admin":
         return
     ranks = await cohort_plan_ranks(session, current_user.intake_id)
@@ -374,17 +382,25 @@ async def get_or_create_dm(
     peer = await session.get(User, peer_id)
     if peer is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Peer user not found")
-    await assert_peer_visible(session, current, peer, torch=torch)
-    graduate_navigator_dm = current.graduated_at is not None and is_intake_navigator(
-        current, peer,
-    )
-    if not torch and current.role != "admin" and not graduate_navigator_dm:
-        assert_not_graduated(current)
-
+    access = await chat_access(session, current)
     dm_key = dm_key_for(current.id, peer_id)
     existing = (
         await session.execute(select(Room).where(Room.dm_key == dm_key))
     ).scalar_one_or_none()
+    if access is not None and existing is not None and not torch:
+        if await session.get(RoomMember, (existing.id, current.id)) is not None:
+            return existing, False
+
+    await assert_peer_visible(session, current, peer, torch=torch)
+    graduate_navigator_dm = current.graduated_at is not None and is_intake_navigator(current, peer)
+    if access is not None and not torch:
+        contacts, _ = await expedition_contacts(session, access.expedition_id)
+        candidate = contacts.get(peer.id)
+        if access.graduated_at is not None and not (candidate and candidate.is_navigator):
+            raise HTTPException(403, "Graduated participants can only contact their navigator")
+    elif not torch and current.role != "admin" and not graduate_navigator_dm:
+        assert_not_graduated(current)
+
     if existing is not None:
         # dm_key переживает смену тарифа: понижение подчищает членство одной из
         # сторон (resync_dm_memberships_after_plan_change, см. ROOMS.md "Tariff
@@ -407,13 +423,13 @@ async def get_or_create_dm(
         if torch and not existing.torch_scope:
             existing.torch_scope = True
             existing.intake_id = None
-        elif graduate_navigator_dm and not existing.torch_scope:
+        elif access is None and graduate_navigator_dm and not existing.torch_scope:
             existing.intake_id = current.intake_id
         await session.flush()
         return existing, False
 
     room_intake_id = None
-    if not torch:
+    if not torch and access is None:
         if current.role == "admin":
             if peer.role != "admin":
                 room_intake_id = peer.intake_id
@@ -426,15 +442,16 @@ async def get_or_create_dm(
         intake_id=room_intake_id,
         torch_scope=torch,
     )
-    session.add(room)
     try:
-        await session.flush()
+        async with session.begin_nested():
+            session.add(room)
+            await session.flush()
     except IntegrityError:
-        # Гонка: кто-то создал тот же dm параллельно — вернуть существующую.
-        await session.rollback()
-        existing = (
-            await session.execute(select(Room).where(Room.dm_key == dm_key))
-        ).scalar_one()
+        existing = await session.scalar(select(Room).where(Room.dm_key == dm_key))
+        if existing is None:
+            raise
+        if access is not None:
+            await assert_room_access(session, existing, current)
         return existing, False
 
     session.add_all(

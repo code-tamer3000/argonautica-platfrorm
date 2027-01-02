@@ -19,6 +19,8 @@ from app.db.session import get_session
 from app.models.plan import Plan
 from app.models.user import User
 from app.schemas.user import PublicUserOut
+from app.services.chat_access import chat_access
+from app.services.chat_contacts import can_contact, expedition_contacts
 from app.services.media import presign_asset_urls
 from app.services.users import avatar_url as _avatar
 from app.services.users import plan_names as _plan_names
@@ -86,6 +88,32 @@ async def list_contacts(
     админами, а не по рангу — фронт группирует секции по соседним элементам,
     не пересчитывая порядок сам.
     """
+    access = await chat_access(session, current_user)
+    if access is not None:
+        if intake_id is not None and intake_id != access.expedition_id:
+            raise HTTPException(403, "Expedition unavailable.")
+        contacts, scoped_ranks = await expedition_contacts(session, access.expedition_id)
+        visible = [
+            contact for user_id, contact in contacts.items()
+            if user_id != current_user.id and can_contact(access, contact, scoped_ranks)
+            and (not navigators_only or contact.is_navigator)
+        ]
+        visible.sort(key=lambda c: (
+            c.sort_group, scoped_ranks.get(c.plan_id, 0) if c.plan_id is not None else 0,
+            c.user.display_name,
+        ))
+        signed = await presign_asset_urls(
+            session, {c.user.avatar_media_id for c in visible if c.user.avatar_media_id is not None},
+        )
+        return [
+            _public_out(c.user, _avatar(c.user, signed), {}).model_copy(update={
+                "role": "admin" if c.is_admin else "participant",
+                "plan_id": c.plan_id,
+                "plan_name": c.plan_name,
+            })
+            for c in visible
+        ]
+
     if current_user.role == "admin":
         stmt = select(User).where(User.id != current_user.id)
         if intake_id is not None:
