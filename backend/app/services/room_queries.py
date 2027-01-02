@@ -1,8 +1,8 @@
 """Выборки комнат и загрузка данных для списка и детали."""
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, exists, false, func, or_, select, true
 from fastapi import HTTPException
+from sqlalchemy import and_, exists, false, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only
 from sqlalchemy.sql.elements import ColumnElement

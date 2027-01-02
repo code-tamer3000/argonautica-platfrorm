@@ -67,7 +67,8 @@ async def get_current_user(
     sid = request.state.expedition_sid
     if settings.expedition_communications_enabled:
         path = request.url.path
-        if path.startswith(("/api/rooms", "/api/media", "/api/torch")) or path == "/api/users/contacts":
+        chat_paths = ("/api/rooms", "/api/media", "/api/torch", "/api/users/contacts")
+        if path.startswith(chat_paths):
             session.info["chat_credentials"] = (sid, request.headers.get("X-Participation-Revision"))
             # Match the participation -> legacy lock order used when switching.
             await chat_access(session, user)

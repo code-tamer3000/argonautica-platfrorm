@@ -299,3 +299,30 @@ Events may be room-scoped (`calendar_events.room_id`); their visibility follows 
 «Рубка», «Чаты», «Дневники» и «Грот» показывают число комнат с непрочитанными сообщениями. Бейдж отдельной комнаты и бейдж «Новости» показывают число непрочитанных сообщений.
 
 Бейджи «Чаты» и «Дневники» и их вклад в бейдж «Рубки» используют те же фильтры потока, что и списки комнат. Общие каналы и закреплённый дневник администратора включаются в счётчик. Поиск по списку не меняет бейдж. В режиме «Все экспедиции» учитываются комнаты всех видимых потоков.
+
+## Membership-based communications (ARG-241)
+
+`EXPEDITION_COMMUNICATIONS_ENABLED` enables the selected-participation rules on staging.
+Authenticated communications requests send `X-Participation-Revision` from
+`GET /api/auth/participations`. A stale revision returns 409. The server verifies
+the selected expedition and its current capabilities before applying room permissions.
+
+- Scoped channels and groups use the room's expedition. An expedition admin's
+  permissions apply within the selected expedition. Groups retain explicit room
+  membership for reading. Implicit channel access uses the participation's tariff.
+- Contacts and invitations use active memberships, scoped navigator assignments and
+  tariff rank in the selected expedition. DM rooms are shared by account pair.
+  Existing explicit room membership permits reading the same DM across switches.
+  First contact requires eligibility in the selected expedition.
+- Personal diary storage and the platform-wide Torch room follow their existing
+  policies. Message IDs, senders, threads, read cursors and ranges stay account-based.
+- During expansion live history remains in `public`. Scoped links use
+  `public.room_expedition_plans`. Existing `public.room_plans` rows resolve through
+  `commerce.plans.legacy_plan_id` within the selected expedition. The scoped editor
+  accepts only plans from the room's expedition and preserves mapped legacy links.
+
+For cutover rehearsal, run `python -m scripts.backfill_communications` with writers
+frozen after preparing expedition, identity, plan, and media dependencies. The
+backfill preserves IDs and checks source rows against the target, including
+deleted history and read ranges. An unresolved legacy room tariff or a conflicting
+target row aborts the transaction. Resolve ambiguous links during rehearsal.

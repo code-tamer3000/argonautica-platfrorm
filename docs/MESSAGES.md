@@ -113,3 +113,13 @@ A second, lighter way to reply — **orthogonal to threads**, not a replacement.
 - **`reaction.added`/`reaction.removed`** (`{room_id, message_id, user_id, count}`) — deliberately **not** a full `MessageOut`: `count` is the same for every subscriber, but `reacted_by_me` is per-viewer and doesn't belong in one shared broadcast payload. Each client patches only the matching message's `reaction_count` and sets its own `reacted_by_me` iff `user_id` is its own id. Consequence: `message.edited` (which *does* replace the whole cached message) must not clobber a viewer's own `reacted_by_me` — the frontend cache merge preserves it across an edit.
 - **`attachment.updated`** (`{room_id, message_id, attachment}`) — a server video transcode finished: the payload is the fresh `AttachmentOut` (new `transcode_status` + variant url when `done`). The client finds the attachment by `asset_id` inside the message and swaps it in place (`processing` → playable, or → `failed`). Published to the room channel by the transcode worker (not the request path) once the variant is ready or the job terminally failed. Task/KB videos have no room channel, so they pick up the variant on the next fetch instead. See [FILES.md](FILES.md) "Video transcode".
 - Blue-green deploy tears sockets down; the client reconnects and re-subscribes — see [FRONTEND.md](FRONTEND.md).
+
+### Scoped communications delivery (ARG-241)
+
+With membership-based communications enabled, the browser sends the participation
+revision in the WebSocket handshake. The server rechecks the current selection
+and capabilities on incoming actions and outgoing events. Room fanout rechecks
+room access and removes subscriptions whose membership or tariff no longer
+allows reading. A stale selection or revoked expedition access closes the socket
+with code 1008. Read receipts keep the original message IDs and advance
+monotonically, including after an expedition switch.

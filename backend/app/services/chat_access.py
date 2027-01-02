@@ -63,7 +63,7 @@ async def load_chat_access(
     if profile is not None and not can_create_groups:
         scoped_grant = await session.scalar(text("""
             SELECT can_create_groups FROM expeditions.participant_access
-            WHERE membership_id = :membership_id
+            WHERE participant_id = :membership_id
         """), {"membership_id": profile.membership_id})
         can_create_groups = (
             bool(scoped_grant) if scoped_grant is not None

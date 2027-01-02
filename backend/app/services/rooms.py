@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.room import Room, RoomMember, RoomPlan
 from app.models.user import User
-from app.services.chat_contacts import can_contact, expedition_contacts
 from app.services.chat_access import (
     ChatAccess,
     assert_room_scope,
@@ -20,6 +19,7 @@ from app.services.chat_access import (
     chat_access,
     room_admin,
 )
+from app.services.chat_contacts import can_contact, expedition_contacts
 from app.services.expedition_scope import room_in_expedition, selected_intake
 from app.services.graduation import assert_not_graduated
 from app.services.visibility import (
