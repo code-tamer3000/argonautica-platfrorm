@@ -12,9 +12,12 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
+from app.models.domain_catalog import Expedition, ExpeditionPlan
 from app.models.intake import Intake
 from app.models.intake_application import (
     STATUS_AWAITING_ABOUT,
@@ -27,6 +30,7 @@ from app.models.intake_application import (
     STATUS_SUBMITTED,
     IntakeApplication,
 )
+from app.models.membership import Membership, Participant
 from app.models.plan import Plan
 from app.models.room import Room
 from app.models.user import User
@@ -2246,3 +2250,89 @@ async def test_applicant_without_account_still_restarts(
 
     assert roll == intake_bot.ROLL_RESTARTED
     assert fresh is not None and fresh.id != stale.id and fresh.applicant_kind == "retry"
+
+async def test_scoped_intake_creates_and_reuses_account(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(get_settings(), "expedition_enrollment_enabled", True)
+    admin_chat = 999_240
+    monkeypatch.setattr(intake_bot, "ADMIN_CHAT_ID", admin_chat)
+    first = await get_or_create_intake(session, date(2020, 6, 1))
+    second = await get_or_create_intake(session, date(2020, 7, 1))
+    legacy_plan = await make_plan(session, "ARG-240", 100)
+    for intake in (first, second):
+        session.add(Expedition(id=intake.id, starts_on=intake.starts_on, ends_on=intake.ends_on))
+    await session.flush()
+    plans = [
+        ExpeditionPlan(
+            name="ARG-240", price=100, expedition_id=intake.id, legacy_plan_id=legacy_plan.id
+        )
+        for intake in (first, second)
+    ]
+    session.add_all(plans)
+    await session.commit()
+
+    first_app = await make_application(session, status=STATUS_PAYMENT_REVIEW, with_intake=False)
+    first_app.intake_id = first.id
+    first_app.plan_id = legacy_plan.id
+    await session.commit()
+
+    async def confirm(app: IntakeApplication, client: FakeClient) -> None:
+        await intake_bot._handle_confirm_payment(
+            client, session, {
+                "id": "cb", "data": f"pay:{app.id}", "message": {"chat": {"id": admin_chat}},
+            },
+        )
+        await session.commit()
+
+    client = FakeClient()
+    await confirm(first_app, client)
+    assert first_app.status == STATUS_CONFIRMED
+    assert first_app.user_id is not None
+    user = await session.get(User, first_app.user_id)
+    assert user is not None
+    password_hash = user.password_hash
+    graduation = datetime.now(UTC)
+    first_profile = await session.scalar(
+        select(Participant)
+        .join(Membership, Membership.id == Participant.membership_id)
+        .where(Membership.user_id == user.id, Membership.expedition_id == first.id)
+    )
+    assert first_profile is not None
+    assert first_profile.plan_id == plans[0].id
+    first_profile.graduated_at = graduation
+
+    returning = IntakeApplication(
+        tg_id=first_app.tg_id,
+        tg_username="changed_telegram_username",
+        intake_id=second.id,
+        plan_id=legacy_plan.id,
+        status=STATUS_PAYMENT_REVIEW,
+    )
+    session.add(returning)
+    await session.commit()
+
+    await confirm(returning, FakeClient())
+    assert returning.status == STATUS_CONFIRMED
+    assert returning.user_id == user.id
+    confirmed_at = returning.confirmed_at
+
+    replay = FakeClient()
+    await confirm(returning, replay)
+    assert returning.confirmed_at == confirmed_at
+    assert replay.methods() == ["answerCallbackQuery"]
+    await session.refresh(user)
+    await session.refresh(first_profile)
+    assert user.password_hash == password_hash
+    assert user.username == first_app.tg_username
+    assert user.intake_id == first.id
+    assert first_profile.graduated_at == graduation
+    assert first_profile.plan_id == plans[0].id
+    second_profiles = list(await session.scalars(
+        select(Participant)
+        .join(Membership, Membership.id == Participant.membership_id)
+        .where(Membership.user_id == user.id, Membership.expedition_id == second.id)
+    ))
+    assert len(second_profiles) == 1
+    assert second_profiles[0].plan_id == plans[1].id
+    assert second_profiles[0].graduated_at is None

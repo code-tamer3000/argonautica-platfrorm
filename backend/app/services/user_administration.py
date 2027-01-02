@@ -7,7 +7,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import generate_one_time_password, hash_password
+from app.models.domain_catalog import ExpeditionPlan
 from app.models.intake import Intake
+from app.models.membership import Membership, Participant
 from app.models.plan import Plan
 from app.models.room import Room
 from app.models.user import User
@@ -30,7 +32,7 @@ _PATCHABLE_FIELDS = {
 
 
 async def provision_user(
-    session: AsyncSession, body: AdminCreateUserRequest
+    session: AsyncSession, body: AdminCreateUserRequest, *, create_personal_channel: bool = True
 ) -> tuple[User, str]:
     """Создать юзера. Сервер генерит одноразовый пароль и отдаёт его ОДИН раз.
 
@@ -59,17 +61,65 @@ async def provision_user(
             status_code=status.HTTP_409_CONFLICT,
             detail="Username or email already exists",
         ) from exc
-    # Auto-create personal channel for new user.
-    personal_channel = Room(
-        type="channel",
-        name=user.display_name,
-        is_personal=True,
-        created_by=user.id,
-    )
-    session.add(personal_channel)
-    await session.flush()
+    if create_personal_channel:
+        personal_channel = Room(
+            type="channel",
+            name=user.display_name,
+            is_personal=True,
+            created_by=user.id,
+        )
+        session.add(personal_channel)
+        await session.flush()
 
     return user, one_time_password
+
+
+async def enroll_participant(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    expedition_id: int,
+    plan_id: int,
+    allow_inactive_plan: bool = False,
+) -> tuple[Participant, ExpeditionPlan]:
+    """Add participation in the caller's transaction, serialized per account."""
+    user = await session.get(User, user_id, with_for_update=True)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Аккаунт не найден")
+
+    plan = await session.scalar(
+        select(ExpeditionPlan)
+        .where(ExpeditionPlan.id == plan_id, ExpeditionPlan.expedition_id == expedition_id)
+        .with_for_update(read=True)
+    )
+    if plan is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Тариф не принадлежит экспедиции")
+
+    membership = await session.scalar(
+        select(Membership).where(
+            Membership.user_id == user_id, Membership.expedition_id == expedition_id
+        ).with_for_update()
+    )
+    if membership is not None and not membership.is_active:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Членство отключено")
+    participant = await session.get(Participant, membership.id) if membership else None
+    if participant is not None and participant.plan_id is not None:
+        if participant.plan_id != plan_id:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Участие уже оформлено с другим тарифом")
+        return participant, plan
+    if not plan.is_active and not allow_inactive_plan:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Тариф неактивен")
+    if membership is None:
+        membership = Membership(user_id=user_id, expedition_id=expedition_id, is_active=True)
+        session.add(membership)
+        await session.flush()
+    if participant is None:
+        participant = Participant(membership_id=membership.id, enrolled_at=datetime.now(UTC))
+        session.add(participant)
+    participant.expedition_id = expedition_id
+    participant.plan_id = plan.id
+    await session.flush()
+    return participant, plan
 
 
 async def update_user(

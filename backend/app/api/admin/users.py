@@ -1,12 +1,20 @@
 """Административные маршруты для раздела users."""
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from pydantic import BaseModel, PositiveInt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, require_admin
+from app.api.deps import (
+    get_authenticated_user,
+    get_current_active_user,
+    require_active_account,
+    require_admin,
+)
+from app.core.config import get_settings
 from app.db.session import get_session
+from app.models.domain_catalog import ExpeditionPlan
 from app.models.intake import Intake
 from app.models.plan import Plan
 from app.models.user import User
@@ -18,6 +26,8 @@ from app.schemas.user import (
     UserOut,
 )
 from app.services import user_administration, user_deletion
+from app.services.expedition_access import get_expedition_capabilities, list_accessible_expeditions
+from app.services.participation_session import require_participation_context
 
 router = APIRouter(prefix="/api/admin")
 
@@ -116,3 +126,133 @@ async def delete_user(
     Рассчитано на удаление служебных/тестовых учёток. Роутер уже под require_admin.
     """
     await user_deletion.delete_user(session, user_id, actor_id=admin.id)
+
+
+enrollment_router = APIRouter(prefix="/api/admin/enrollment", tags=["admin"])
+EnrollmentSession = Annotated[AsyncSession, Depends(get_session)]
+EnrollmentOperator = Annotated[User, Depends(get_authenticated_user)]
+Revision = Annotated[str | None, Header(alias="X-Expedition-Revision")]
+
+
+class EnrollmentAccount(BaseModel):
+    id: int
+    username: str
+    display_name: str
+
+
+class EnrollmentPlan(BaseModel):
+    id: int
+    name: str
+
+
+class EnrollmentExpedition(BaseModel):
+    id: int
+    name: str | None
+    starts_on: str
+    plans: list[EnrollmentPlan]
+
+
+class EnrollmentOptions(BaseModel):
+    accounts: list[EnrollmentAccount]
+    expeditions: list[EnrollmentExpedition]
+
+
+class EnrollmentRequest(BaseModel):
+    user_id: PositiveInt
+    expedition_id: PositiveInt
+    plan_id: PositiveInt
+
+
+class EnrollmentResult(BaseModel):
+    membership_id: int
+    expedition_id: int
+    plan: EnrollmentPlan
+
+
+async def _check_enrollment_context(
+    context_expedition_id: int,
+    request: Request,
+    user: EnrollmentOperator,
+    session: EnrollmentSession,
+    revision: Revision = None,
+) -> None:
+    require_active_account(user)
+    capabilities = await require_participation_context(
+        session,
+        user_id=user.id,
+        sid=request.state.expedition_sid,
+        expected_revision=revision,
+        expedition_id=context_expedition_id,
+    )
+    if not capabilities.can_administer:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Нет права на зачисление")
+
+
+@enrollment_router.get("")
+async def enrollment_options(
+    context_expedition_id: int,
+    request: Request,
+    user: EnrollmentOperator,
+    session: EnrollmentSession,
+    revision: Revision = None,
+) -> EnrollmentOptions | None:
+    if not get_settings().expedition_enrollment_enabled:
+        return None
+    await _check_enrollment_context(context_expedition_id, request, user, session, revision)
+
+    expeditions: dict[int, EnrollmentExpedition] = {}
+    for intake in await list_accessible_expeditions(session, user_id=user.id):
+        capabilities = await get_expedition_capabilities(
+            session, user_id=user.id, expedition_id=intake.id
+        )
+        if capabilities.can_administer:
+            expeditions[intake.id] = EnrollmentExpedition(
+                id=intake.id, name=intake.name, starts_on=intake.starts_on.isoformat(), plans=[]
+            )
+    plans = await session.scalars(
+        select(ExpeditionPlan)
+        .where(ExpeditionPlan.expedition_id.in_(list(expeditions)), ExpeditionPlan.is_active)
+        .order_by(ExpeditionPlan.price, ExpeditionPlan.id)
+    )
+    for plan in plans:
+        expeditions[plan.expedition_id].plans.append(EnrollmentPlan(id=plan.id, name=plan.name))
+
+    accounts = await session.execute(
+        select(User.id, User.username, User.display_name).order_by(User.display_name, User.id)
+    )
+    return EnrollmentOptions(
+        accounts=[
+            EnrollmentAccount(id=user_id, username=username, display_name=display_name)
+            for user_id, username, display_name in accounts
+        ],
+        expeditions=list(expeditions.values()),
+    )
+
+
+@enrollment_router.post("")
+async def enroll_user(
+    context_expedition_id: int,
+    body: EnrollmentRequest,
+    request: Request,
+    user: EnrollmentOperator,
+    session: EnrollmentSession,
+    revision: Revision = None,
+) -> EnrollmentResult:
+    if not get_settings().expedition_enrollment_enabled:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Зачисление недоступно")
+    await _check_enrollment_context(context_expedition_id, request, user, session, revision)
+    if body.expedition_id != context_expedition_id:
+        capabilities = await get_expedition_capabilities(
+            session, user_id=user.id, expedition_id=body.expedition_id
+        )
+        if not capabilities.can_administer:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Нет права на зачисление в экспедицию")
+
+    participant, plan = await user_administration.enroll_participant(
+        session, user_id=body.user_id, expedition_id=body.expedition_id, plan_id=body.plan_id
+    )
+    return EnrollmentResult(
+        membership_id=participant.membership_id,
+        expedition_id=body.expedition_id,
+        plan=EnrollmentPlan(id=plan.id, name=plan.name),
+    )
