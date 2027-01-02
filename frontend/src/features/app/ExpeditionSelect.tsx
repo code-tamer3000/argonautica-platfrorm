@@ -112,7 +112,7 @@ export function ExpeditionGate({ accountId, children }: { accountId: number; chi
       if (!offline) remember(data)
       const id = data.participation.capabilities.expedition_id
       const scope = [cacheKey, id ?? 'none', data.participation.revision, data.legacy_revision].join('.')
-      setExpeditionRevision(data.legacy_revision)
+      setExpeditionRevision(data.legacy_revision, data.participation.revision)
       useUiStore.getState().setAdminCurrentIntakeId(data.legacy_revision ? id : null)
       qc.clear()
       await restoreQueryCache(qc, scope, () => active).catch(() => {})

@@ -2,6 +2,7 @@
 
 from fastapi import HTTPException, status
 from sqlalchemy import and_, exists, false, func, or_, select, true
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only
 from sqlalchemy.sql.elements import ColumnElement
@@ -10,6 +11,7 @@ from app.models.message import Message
 from app.models.plan import Plan
 from app.models.room import Room, RoomMember, RoomPlan
 from app.models.user import User
+from app.services.chat_access import ChatAccess, chat_access, room_tariffs
 from app.services.expedition_scope import room_in_expedition, selected_intake
 from app.services.media import presign_asset_urls
 from app.services.message_reads import unread_messages
@@ -28,6 +30,10 @@ _ADMIN_OWNER_PLAN_ID = -1  # заведомо не существующий id �
 
 
 async def load_room_plan_ids(session: AsyncSession, room_id: int) -> list[int]:
+    access = session.info.get("chat_access")
+    if isinstance(access, ChatAccess):
+        _, plans = await room_tariffs(session, room_id, access.expedition_id)
+        return plans
     rows = await session.execute(
         select(RoomPlan.plan_id).where(RoomPlan.room_id == room_id).order_by(RoomPlan.plan_id)
     )
@@ -87,6 +93,7 @@ async def _load_owner_plans(
 
 
 async def _select_visible_rooms(session: AsyncSession, current_user: User) -> list[Room]:
+    access = await chat_access(session, current_user)
     member_rooms = select(RoomMember.room_id).where(
         RoomMember.user_id == current_user.id
     )
@@ -187,6 +194,14 @@ async def _select_visible_rooms(session: AsyncSession, current_user: User) -> li
     expedition_clause = (
         room_in_expedition(intake, current_user.id) if intake is not None else true()
     )
+    if access is not None:
+        channel_clause = or_(
+            and_(Room.is_personal, channel_clause, expedition_clause),
+            and_(Room.type == "channel", ~Room.is_personal),
+            Room.is_torch,
+        )
+        room_scope_clause = true()
+        expedition_clause = true()
     result = await session.execute(
         select(Room)
         .outerjoin(last_message_sq, last_message_sq.c.room_id == Room.id)
@@ -203,7 +218,19 @@ async def _select_visible_rooms(session: AsyncSession, current_user: User) -> li
         )
         .order_by(func.coalesce(last_message_sq.c.last_at, Room.created_at).desc())
     )
-    return list(result.scalars().all())
+    rooms = list(result.scalars().all())
+    if access is None:
+        return rooms
+    visible: list[Room] = []
+    for room in rooms:
+        try:
+            await assert_room_access(session, room, current_user)
+        except HTTPException as exc:
+            if exc.status_code not in (403, 404):
+                raise
+        else:
+            visible.append(room)
+    return visible
 
 
 async def _load_unread_counts(

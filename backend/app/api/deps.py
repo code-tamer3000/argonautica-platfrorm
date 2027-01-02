@@ -13,11 +13,13 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.context import set_current_user_id
 from app.core.security import ACCESS_TOKEN_TYPE, decode_token
 from app.db.session import get_session
 from app.models.intake import ExpeditionSession
 from app.models.user import User
+from app.services.chat_access import chat_access
 from app.services.graduation import assert_not_graduated
 from app.services.limbo import resolve_limbo
 
@@ -63,6 +65,12 @@ async def get_current_user(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> User:
     sid = request.state.expedition_sid
+    if settings.expedition_communications_enabled:
+        path = request.url.path
+        if path.startswith(("/api/rooms", "/api/media", "/api/torch")) or path == "/api/users/contacts":
+            session.info["chat_credentials"] = (sid, request.headers.get("X-Participation-Revision"))
+            # Match the participation -> legacy lock order used when switching.
+            await chat_access(session, user)
     if user.role == "admin" and sid:
         # Hold a shared lock through commit. A switch takes an exclusive lock and
         # therefore cannot overtake an already accepted mutation.

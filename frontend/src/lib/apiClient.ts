@@ -6,9 +6,11 @@ export const EXPEDITION_CONTEXT_CHANGED = 'expedition-context-changed'
 const LEGACY_STALE_CONTEXT = 'Экспедиция изменилась. Откройте раздел заново.'
 
 export let expeditionRevision: string | null = null
+export let participationRevision: string | null = null
 
-export function setExpeditionRevision(revision: string | null) {
+export function setExpeditionRevision(revision: string | null, participation: string | null = null) {
   expeditionRevision = revision
+  participationRevision = participation
 }
 
 export class ApiError extends Error {
@@ -119,6 +121,9 @@ export interface ApiOptions {
 
 export async function api<T>(path: string, init: RequestInit = {}, opts: ApiOptions = {}): Promise<T> {
   const auth = opts.auth ?? true
+  if (auth && participationRevision && !headers.has('X-Participation-Revision')) {
+    headers.set('X-Participation-Revision', participationRevision)
+  }
   if (auth && expeditionRevision) {
     const headers = new Headers(init.headers)
     if (!headers.has('X-Expedition-Revision')) {

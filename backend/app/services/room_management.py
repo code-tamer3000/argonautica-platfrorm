@@ -17,6 +17,11 @@ from app.models.room import Room, RoomMember, RoomPlan
 from app.models.sticker import Sticker
 from app.models.user import User
 from app.schemas.room import CreateRoomRequest, RoomOut, UpdateChannelRequest
+from app.services.chat_access import (
+    assert_room_scope,
+    chat_access,
+    replace_scoped_room_tariffs,
+)
 from app.services.graduation import assert_not_graduated
 from app.services.room_output import RoomReadData, build_room_out
 from app.services.room_queries import load_room_plan_ids, presign_room_avatars
@@ -92,11 +97,22 @@ async def _count_owners(session: AsyncSession, room_id: int) -> int:
     return result.scalar_one()
 
 
+async def room_admin(session: AsyncSession, room: Room, user: User) -> bool:
+    access = await chat_access(session, user)
+    if access is None or room.is_personal:
+        return user.role == "admin"
+    assert_room_scope(room, access)
+    if room.intake_id is None and not room.torch_scope:
+        return access.capabilities.is_platform_admin
+    return access.can_administer
+
+
 async def _require_group_owner_or_admin(
     session: AsyncSession, room_id: int, current_user: User
 ) -> None:
     """Админ может управлять группой без членства."""
-    is_admin = current_user.role == "admin"
+    room = await load_room(session, room_id)
+    is_admin = await room_admin(session, room, current_user)
     if not is_admin and not await _is_room_owner(session, room_id, current_user.id):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Owner or admin required")
 
@@ -107,6 +123,7 @@ async def create_room(
     body: CreateRoomRequest,
 ) -> tuple[Room | RoomOut, bool]:
     """Создать комнату и вернуть признак создания для HTTP-статуса."""
+    access = await chat_access(session, current_user)
     if body.torch and (
         not (current_user.role == "admin" or current_user.torch_unlocked)
         or await is_torch_hidden(session, current_user)
@@ -124,17 +141,28 @@ async def create_room(
     # group/channel требуют имя: непустое после strip, с лимитом длины.
     name = _validate_room_name(body.name)
 
+    if access is not None and (not body.torch or body.type == "channel") and (
+        access.expedition_id is None
+        or (body.intake_id is not None and body.intake_id != access.expedition_id)
+    ):
+        raise HTTPException(403, "Expedition unavailable.")
+
     if body.type == "group":
-        if not body.torch and current_user.role != "admin":
-            assert_not_graduated(current_user)
-        if not body.torch and not current_user.can_create_groups:
+        if not body.torch:
+            if access is None and current_user.role != "admin":
+                assert_not_graduated(current_user)
+            elif access is not None and access.graduated_at is not None and not access.can_administer:
+                raise HTTPException(403, "Graduated participants cannot create groups")
+        can_create_group = current_user.can_create_groups if access is None else (
+            access.can_administer or (access.capabilities.is_participant and current_user.can_create_groups)
+        )
+        if not body.torch and not can_create_group:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN, "Not allowed to create groups"
             )
         room_intake_id = (
-            body.intake_id
-            if current_user.role == "admin"
-            else current_user.intake_id
+            access.expedition_id if access is not None else
+            body.intake_id if current_user.role == "admin" else current_user.intake_id
         )
         await _assert_intake_exists(session, room_intake_id)
         room = Room(
@@ -154,16 +182,19 @@ async def create_room(
         return room, True
 
     # channel — только admin; членских строк не создаём (вариант А).
-    if current_user.role != "admin":
+    is_admin = current_user.role == "admin" if access is None else access.can_administer
+    if not is_admin:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin role required")
-    await _assert_intake_exists(session, body.intake_id)
-    await _assert_plans_exist(session, body.plan_ids)
-    room = Room(
-        type="channel", name=name, created_by=current_user.id, intake_id=body.intake_id
-    )
+    intake_id = body.intake_id if access is None else access.expedition_id
+    await _assert_intake_exists(session, intake_id)
+    room = Room(type="channel", name=name, created_by=current_user.id, intake_id=intake_id)
     session.add(room)
     await session.flush()
-    await _set_room_plans(session, room.id, body.plan_ids)
+    if access is None:
+        await _assert_plans_exist(session, body.plan_ids)
+        await _set_room_plans(session, room.id, body.plan_ids)
+    else:
+        await replace_scoped_room_tariffs(session, room, body.plan_ids)
     await session.flush()
     plan_ids = await load_room_plan_ids(session, room.id)
     return build_room_out(room, data=RoomReadData(plan_ids=plan_ids)), True
@@ -173,6 +204,7 @@ async def update_channel(
     session: AsyncSession,
     room_id: int,
     body: UpdateChannelRequest,
+    current_user: User,
 ) -> RoomOut:
     """Править канал: название, привязка к потоку/тарифам (ARG-96). Только channel."""
     room = await load_room(session, room_id)
@@ -181,15 +213,23 @@ async def update_channel(
             status.HTTP_400_BAD_REQUEST, "Only regular channels can be edited this way"
         )
 
+    if not await room_admin(session, room, current_user):
+        raise HTTPException(403, "Admin role required")
+    access = await chat_access(session, current_user)
     changes = body.model_dump(exclude_unset=True)
+    if access is not None and "intake_id" in changes and changes["intake_id"] != room.intake_id:
+        raise HTTPException(403, "Cannot change the room expedition")
     if "name" in changes and changes["name"]:
         room.name = changes["name"]
     if "intake_id" in changes:
         await _assert_intake_exists(session, changes["intake_id"])
         room.intake_id = changes["intake_id"]
     if "plan_ids" in changes and changes["plan_ids"] is not None:
-        await _assert_plans_exist(session, changes["plan_ids"])
-        await _set_room_plans(session, room.id, changes["plan_ids"])
+        if access is None:
+            await _assert_plans_exist(session, changes["plan_ids"])
+            await _set_room_plans(session, room.id, changes["plan_ids"])
+        else:
+            await replace_scoped_room_tariffs(session, room, changes["plan_ids"])
     await session.flush()
 
     plan_ids = await load_room_plan_ids(session, room.id)
@@ -265,10 +305,13 @@ async def update_group_readonly(
     session: AsyncSession,
     room_id: int,
     is_readonly: bool,
+    current_user: User,
 ) -> RoomOut:
     """Включить/выключить режим «только чтение» для группы (ARG-142). Только
     platform admin — владелец группы этим управлять не может."""
     room = await _load_group(session, room_id)
+    if not await room_admin(session, room, current_user):
+        raise HTTPException(403, "Admin role required")
     room.is_readonly = is_readonly
     await session.flush()
     return build_room_out(room)
@@ -280,10 +323,10 @@ async def list_members(
     current_user: User,
 ) -> list[RoomMember]:
     """Список участников группы. Доступ — только своим участникам/admin (п.1)."""
-    await _load_group(session, room_id)
-
+    room = await _load_group(session, room_id)
+    is_admin = await room_admin(session, room, current_user)
     is_member = await session.get(RoomMember, (room_id, current_user.id)) is not None
-    if not is_member and current_user.role != "admin":
+    if not is_member and not is_admin:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not a member of this room")
 
     result = await session.execute(
@@ -332,7 +375,10 @@ async def remove_member(
     user_id: int,
 ) -> None:
     """Удалить участника (owner/admin) или выйти самому (любой участник)."""
-    await _load_group(session, room_id)
+    room = await _load_group(session, room_id)
+    access = await chat_access(session, current_user)
+    if access is not None:
+        assert_room_scope(room, access)
 
     is_self = user_id == current_user.id
     if not is_self:
